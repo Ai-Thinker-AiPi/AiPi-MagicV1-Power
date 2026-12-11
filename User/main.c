@@ -27,7 +27,7 @@
 #define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
 #define AXK_TASK_BUS_STACK      256U    /**< 总线任务栈（字） */
 #define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
-#define AXK_STATUS_PERIOD_MS    250U    /**< 状态上报周期（ms），联调期 4 Hz；115200 下约 45% 占用 */
+#define AXK_STATUS_PERIOD_MS    250U    /**< 状态上报周期（ms），联调期 4 Hz；单行 ~130 B，115200 下约占 5% 带宽 */
 
 axk_power_current_t g_axk_telemetry;      /**< 最近一次采样（供 SWD 观察） */
 volatile uint32_t   g_axk_telemetry_cnt;  /**< 采样计数，SWD 观察心跳用 */

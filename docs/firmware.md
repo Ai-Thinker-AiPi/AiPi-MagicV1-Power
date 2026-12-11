@@ -114,7 +114,7 @@ OK adc mA=118,0,0,0,0,0 exp=3mV in=6mV
 > ⚠️ 命令台输出是 **ASCII**，与 DDCP「插件总线只许出现 JSON」的强制约束冲突。
 > 仅台架用：协议层接入时把 `AXK_CONSOLE_ENABLE` 置 0（`User/axk_console.h`）。
 
-## 6. 日志口输出（USART1，250 ms 一次 ≈ 4 Hz；联调期用，约 45% 波特率占用）
+## 6. 日志口输出（USART1，250 ms 一次 ≈ 4 Hz；联调期用，单行约 130 B ≈ 5% 带宽）
 
 ```
 === AiPi-MagicV1 Power ===
