@@ -9,16 +9,19 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/MCU-CH32V203G6U6-d73a4a?style=flat-square" alt="MCU">
-  <img src="https://img.shields.io/badge/status-scaffolding-yellow?style=flat-square" alt="Status">
+  <img src="https://img.shields.io/badge/RTOS-FreeRTOS%20V10.4.6-0f766e?style=flat-square" alt="RTOS">
+  <img src="https://img.shields.io/badge/build-WSL2%20%2B%20CMake-2563eb?style=flat-square" alt="Build">
 </p>
 
 ---
 
-**English summary.** This repository holds the firmware for the AiPi-MagicV1 **Power board** — a
-CH32V203G6U6 (RISC-V, QFN-28) supervisor that switches six 5 V output channels, samples their
-current through INA180 amplifiers, gates an external ADC input, and talks to the rest of the
-product over USART2. Source code is being migrated from an existing CH32V203 project; at present the
-repository carries only documentation and this README. Board-level pin assignment: [docs/gpio-allocation.md](docs/gpio-allocation.md).
+**English summary.** Firmware for the AiPi-MagicV1 **Power board** — a CH32V203G6U6 (RISC-V,
+QFN-28) supervisor that switches six 5 V output channels, samples their current through INA180
+amplifiers, gates an external ADC input, and talks to the rest of the product over USART2.
+The tree currently holds the imported CH32V203 FreeRTOS bring-up template (two demo tasks +
+UART log); product logic comes next. Build happens in WSL2 with CMake, using the RISC-V toolchain
+carried as the `tools/toolchain` git submodule — no MounRiver Studio needed.
+Pin assignment: [docs/gpio-allocation.md](docs/gpio-allocation.md) · Build guide: [docs/build.md](docs/build.md).
 
 ## 1. 这块板是什么
 
@@ -76,46 +79,69 @@ flowchart LR
 | CH1–CH6 电流采样（ADC） | PA0、PB1、PA7、PA6、PA5、PA4 |
 | 外部 ADC / 使能 | PA1（`EXP_ADC`）、PB0（`EXP_ADC_EN`，高有效） |
 | 通讯串口 USART2 | PA2 = TX → `EXT_TXD`，PA3 = RX → `EXT_RXD` |
-| 调试串口 USART1 | PA9 = `LOG_TXD`（单向） |
+| 调试串口 USART1 | PA9 = `LOG_TXD`（单向，115200） |
 | VBUS→+5V 通路 | PB5（`BAT_VCC_EN`）、PB6（`U13 FLG` 故障回读） |
 | 调试 / 时钟 / 复位 | PA13/PA14（SWD）、PD0/PD1（8 MHz）、NRST |
 
 > 引脚占用率 100%：除 BOOT0/PB8（固定下拉）外无空闲 GPIO。
-> 设计口径：六路模拟量与通讯串口共享同一批 ADC 脚，PA2/PA3 让给 USART2，因此八路模拟量
-> 必须占满 PA0–PA7 与 PB0/PB1 中剩余的脚位。
 
-## 4. 仓库状态
+## 4. 源码结构
+
+当前树为 **CH32V203 FreeRTOS 模板工程**（MounRiver 生成）：两个 demo 任务翻转 PA0/PA1 并打串口日志，
+只有板级最小系统，**尚无产品逻辑**。
+
+```
+CMakeLists.txt       构建入口（工具链指向 tools/toolchain 子模块）
+User/                应用层：main.c、中断向量表、系统时钟、FreeRTOSConfig.h
+Core/                core_riscv.c/h（CSR 访问、中断使能）
+Peripheral/          CH32V20x 标准外设库（inc/ + src/）
+Startup/             startup_ch32v20x_D6.S（D6 = CH32V203 系列）
+Ld/Link.ld           链接脚本（已改为 32K Flash / 10K RAM）
+Debug/               printf 重定向到 USART1（PA9）
+FreeRTOS/            FreeRTOS Kernel V10.4.6 + RISC-V 移植层 + heap_4
+tools/toolchain/     工具链子模块（见 docs/build.md）
+docs/                硬件文档（GPIO 分配、构建说明）
+```
+
+`.cproject` / `.project` / `.template` / `FreeRTOS.launch` 是 MounRiver Studio / Eclipse 的工程文件，
+仅作参考保留；**支持的构建路径是 CMake + WSL**。
+
+> ⚠️ 模板 demo 翻转的是 **PA0 / PA1**，在本板上分别是 `CH1_ADC`（CH1 采样）和 `EXP_ADC`（外部 ADC）。
+> 上板跑 demo 前先把这段改成实际负载开关 EN（如 PB7 / PB4），或只验证串口输出。
+
+## 5. 构建
+
+在 WSL2（Ubuntu 20.04 x86_64）里：
+
+```bash
+git clone --recurse-submodules git@github.com:Ai-Thinker-AiPi/AiPi-MagicV1-Power.git
+cd AiPi-MagicV1-Power
+cmake -B build -G "Unix Makefiles"
+cmake --build build -j
+```
+
+产物在 `build/`：`.elf`（调试）、`.hex`（烧录）、`.bin`、`.map`、`.lst`。
+
+工具链：xPack RISC-V GCC 12.5.0（前缀 `riscv-none-elf-`），以子模块
+`tools/toolchain` 引入（<https://github.com/Ai-Thinker-AIoT/Ai-Thinker-WCH-Toolchain.git>）。
+详细说明、与上游模板的差异（ISA、链接脚本、堆大小）与 RAM 预算见 **[docs/build.md](docs/build.md)**。
+
+## 6. 烧录与调试（待定）
+
+SWD（PA13/PA14）烧录，需 WCH-Link/WCH-LinkE 类调试器。**注意**：原理图上 `SWDIO`/`SWCLK` 目前只有
+网络标号、未接排针或测试点（[gpio-allocation.md §六-④](docs/gpio-allocation.md)），首版烧录前需确认
+板上是否有 SWD 测试盘。串口日志走 USART1 / PA9 / 115200。
+
+## 7. 仓库状态
 
 | 项 | 状态 |
 |---|---|
-| 硬件文档（GPIO 分配、接口、遗留项） | ✅ 本次初始化 |
-| 固件源码 | ⬜ **待引入**（从既有 CH32V203 工程迁移，本次不动代码） |
-| 构建脚本 / 工程文件 | ⬜ 待引入 |
-| 烧录与调试流程 | ⬜ 待引入后补写 |
+| 硬件文档（GPIO 分配、构建说明） | ✅ |
+| 固件源码 | ✅ 已导入 CH32V203 FreeRTOS 模板，可在 WSL 编译 |
+| 产品逻辑（六路开关/采样/串口协议） | ⬜ 待开发 |
+| 烧录流程 | ⬜ 待调试器方案确定 |
 
-预期目录（以实际迁移结果为准）：
-
-```
-docs/            硬件与接口文档
-src/             应用逻辑（待引入）
-bsp/             板级初始化、时钟与引脚（待引入）
-drivers/         外设驱动：ADC / USART / GPIO（待引入）
-tools/           烧录、日志与测试脚本（待引入）
-```
-
-迁移原则：本仓库为**产品仓**，只承载 MagicV1 Power 板的应用与板级适配，不修改上游 SDK /
-示例工程源码；对上游的配置覆盖在本仓库内完成。
-
-## 5. 构建与烧录（待补）
-
-预期工具链：WCH 官方 RISC-V 工具链（MounRiver Studio 或 `riscv-none-elf-gcc`，`ch32v20x` 系列
-启动文件与链接脚本）+ WCH-LinkE 通过 SWD 烧录。
-
-> ⚠️ 原理图当前 `SWDIO` / `SWCLK` / `LOG_TXD` 仅有网络标号、未接排针或测试点
-> （见 [docs/gpio-allocation.md](docs/gpio-allocation.md) §六-④）。首版烧录前需确认板上是否有
-> SWD 测试盘。
-
-## 6. 相关仓库与文档
+## 8. 相关仓库与文档
 
 | 内容 | 位置 |
 |---|---|
@@ -123,6 +149,9 @@ tools/           烧录、日志与测试脚本（待引入）
 | 内核与平台层 | `Ai-Thinker-AiPi/AiPi-OS` |
 | 本板原理图 | 立创EDA 专业版工程 `AiPi-MagicV1 / Power_Board`（图页 `Power / MAIN`、`Power / INA180X6`） |
 
-## 7. 许可证
+## 9. 许可证
 
 [MIT](LICENSE) © Ai-Thinker AiPi
+
+`FreeRTOS/`、`Peripheral/`、`Startup/`、`Core/`、`Debug/` 来自 WCH / FreeRTOS 官方发行物，
+各自保留原版权声明。
