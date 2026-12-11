@@ -122,6 +122,15 @@ sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 会真的�
 3. 收到非 `{` 开头的行要丢弃（过渡期总线上可能还有台架命令台的 ASCII 应答）；
 4. 握手前发 `tools/call` 也能执行（本实现不强制），但建议按规范先握手。
 
+## 6.5 上游待办（已在 DDCP 仓库提 issue）
+
+| issue | 内容 | 对本板的影响 |
+|---|---|---|
+| [#1](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/1) | 缺 `arguments.value` 被当成 0，插件无法区分"未传"与"显式 0" | 主机漏传参数会**误关断**某一路，且应答仍是成功 |
+| [#2](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/2) | 结构/参数非法但 `id` 明确时**完全无应答**（应回 `-32700` / `-32602`） | 主机只能等超时并重发，重发必然再失败，现场难定位 |
+
+在子模块修复合入前，本板侧按 §3.5 的硬约定执行：始终发 `"arguments":{"value":N}`、`N` 落在 int16、工具名严格 `"1.N"`。
+
 ## 7. 已知限制
 
 | # | 项 | 说明 |
