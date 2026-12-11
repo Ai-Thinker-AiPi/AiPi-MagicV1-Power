@@ -79,6 +79,7 @@ set(SRC_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_adc.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_current.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_ddcp_line.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_ddcp_frame.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_ddcp.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ddcp/src/axk_ddcp.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ddcp/src/axk_ddcp_plugin.c"

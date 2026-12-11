@@ -12,6 +12,7 @@
 #define AXK_DDCP_LINE_H
 
 #include "axk_board.h"
+#include "axk_ddcp_frame.h"
 
 #define AXK_DDCP_LINE_MAX       512U    /**< 单行上限（不含 '\n'），超限整行丢弃 */
 /** @brief 半行超时（ms）：距最后一个字节超过该时长即丢弃，并锁存到下一个换行
