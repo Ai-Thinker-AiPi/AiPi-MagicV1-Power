@@ -17,7 +17,7 @@
 #if (AXK_CONSOLE_ENABLE != 0U)
 
 static char s_axk_cmd[AXK_CONSOLE_CMD_MAX + 1U];    /**< 命令行工作副本 */
-static char s_axk_out[120U];                        /**< 应答拼装缓冲 */
+static char s_axk_out[96U];                        /**< 应答拼装缓冲 */
 
 /**
  * @brief 按空格切分命令行为若干 token

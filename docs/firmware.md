@@ -66,8 +66,9 @@
 
 | 项 | 实测 | 依据 |
 |---|---|---|
-| HSE | **未起振**（`RCC_CTLR.HSERDY=0`） | SWD 读寄存器，待查晶振 |
-| SYSCLK | **120 MHz**（HSI 8 MHz × PLL 15） | `RCC_CFGR0=0x0034040A`，FreeRTOS tick 实测 500 Hz |
+| HSE 硬件 | **正常**：手动置 `HSEON` 后 `HSERDY` 在 1 s 内起来 | SWD 实测，晶振/负载电容没问题 |
+| HSE 是否被固件启用 | **否**。厂商 `SetSysClockTo120_HSE()` 的等待只有约 `0x1000` 次空转（8 MHz 下几 ms），冷启动来不及就静默跳过 | 反汇编确认代码路径正确，运行时 `HSEON=0` |
+| SYSCLK | **120 MHz**（HSI 8 MHz × PLL 15，即 ROM 默认档） | `RCC_CFGR0=0x0034040A`，USART 115200 + 日志实测 1.00 Hz |
 | PCLK2 | 120 MHz（`PPRE2=/1`） | USART1 `BRR=0x411` → 115200 |
 | 配置入口 | `system_ch32v20x.c` 选 `SYSCLK_FREQ_120MHz_HSI` | 与实测一致 |
 
@@ -143,7 +144,7 @@ axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0
 | ④ | 零漂随温度漂移 | 上电校准一次；温漂大时应定期 `cal`（需停负载） |
 | ⑤ | SWD 已可烧录 | 板上焊盘引出，WCH-LinkE + OpenOCD 可用（[build.md §5](build.md)）；原理图网表仍只有网络标号，无排针符号 |
 | ⑥ | `PB5` 未驱动 | 由 VBUS 分压自使能，软件关断需改推挽输出并注意 4.5 V 电平域 |
-| ⑦ | HSE 未起振 | 板上 8 MHz 晶振未起振（`HSERDY=0`），系统走 HSI；功能正常但时钟精度依赖 HSI，待查晶振/负载电容 |
+| ⑦ | 未使用外置晶振 | 晶振硬件正常，但厂商启动代码的 HSE 等待太短，冷启动判超时后静默跳过，芯片停在 ROM 默认的 HSI 120 MHz；精度依赖内部 RC（±1%），115200 通信与 1 Hz 节拍实测正常。要做「晶振优先 + 失败回落」需自己写时钟初始化 |
 | ⑧ | 内存余量小 | RAM 已用 93%，堆 5 KB、状态任务 384 字；再加任务/缓冲需先减堆或降缓冲 |
 
 ## 9. 待办

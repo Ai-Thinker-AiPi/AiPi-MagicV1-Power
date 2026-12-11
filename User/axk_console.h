@@ -13,7 +13,7 @@
 #include "axk_board.h"
 
 #define AXK_CONSOLE_ENABLE      1U      /**< 1: 启用台架命令台；DDCP 接入后置 0 */
-#define AXK_CONSOLE_CMD_MAX     64U     /**< 单条命令最大长度（超出直接报错） */
+#define AXK_CONSOLE_CMD_MAX     48U     /**< 单条命令最大长度（超出直接报错） */
 
 /**
  * @brief 注册命令台为插件总线的整行处理器

@@ -70,13 +70,14 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 ## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 17712 B / 32768 B  (54%)       .text 17556 + .data 156
-RAM:  .data 156 + .bss 7284 + .stack 2048 = 9488 B / 10240 B (93%)
+FLASH 17776 B / 32768 B  (54%)       .text 17620 + .data 156
+RAM:  .data 156 + .bss 6732 + .stack 1536 = 8424 B / 10240 B (82%)
 ```
 
 - 栈 2 KB 由链接脚本固定在 RAM 顶部（`__stack_size = 2048`），FreeRTOS 中断栈复用同一段；
-- 堆 5 KB 在 `.bss` 里（`ucHeap`）：idle（256 字）+ `pwr_status`（384 字）+ `pwr_bus`（256 字）
-  约 3.5 KB，余量约 1.5 KB；`configUSE_TIMERS=0`（不用软件定时器，省 1 KB 堆和 timer 任务）；
+- 堆 **4608 B** 在 `.bss` 里（`ucHeap`）：idle（256 字）+ `pwr_status`（384 字）+ `pwr_bus`（256 字）
+  + TCB，实测占用 3984 B，空闲 624 B（`xFreeBytesRemaining`，最小值同值 → 不再分配）；
+  `configUSE_TIMERS=0`（不用软件定时器，省 1 KB 堆和 timer 任务）；
 - 分帧层双缓冲 2 × 513 B 常驻 `.bss`，是静态 RAM 的第二大块；
 - **链接器会做区间重叠检查**：`.bss` 长到顶到 `.stack` 会直接报
   `section .stack VMA [...] overlaps section .bss VMA [...]`，不会静默越界（实测踩过一次）。
