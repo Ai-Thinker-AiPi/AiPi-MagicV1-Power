@@ -20,11 +20,14 @@
 #include "axk_power_current.h"
 
 #define AXK_TASK_STATUS_PRIO    3U      /**< 状态任务优先级 */
-#define AXK_TASK_STATUS_STACK   256U    /**< 状态任务栈（字） */
+#define AXK_TASK_STATUS_STACK   384U    /**< 状态任务栈（字） */
 #define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
-#define AXK_TASK_BUS_STACK      192U    /**< 总线任务栈（字） */
+#define AXK_TASK_BUS_STACK      256U    /**< 总线任务栈（字） */
 #define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
 #define AXK_STATUS_PERIOD_MS    1000U   /**< 状态上报周期（ms） */
+
+axk_power_current_t g_axk_telemetry;      /**< 最近一次采样（供 SWD 观察） */
+volatile uint32_t   g_axk_telemetry_cnt;  /**< 采样计数，SWD 观察心跳用 */
 
 /**
  * @brief 状态任务：每秒读取一次六路电流与外部 ADC 并打印
@@ -42,6 +45,8 @@ static void axk_task_status(void *param)
 
     for (;;) {
         if (axk_power_current_read_all(&cur) == AXK_OK) {
+            g_axk_telemetry = cur;
+            g_axk_telemetry_cnt++;
             printf("[PWR] mask=0x%02X flg=%d drop=%u | ",
                    (unsigned)axk_power_ch_get_mask(),
                    (int)axk_power_ch_get_fault(),
@@ -112,6 +117,11 @@ int main(void)
 {
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_1);
     SystemCoreClockUpdate();
+    /* 时钟口径：板上 HSE 未起振（RCC_CTLR.HSERDY=0），系统走 HSI PLL，
+     * RCC_CFGR0 实测为 HSI x15 = 120 MHz，故 system_ch32v20x.c 选
+     * SYSCLK_FREQ_120MHz_HSI 档；若改用外部晶振需同步改回 HSE 档并复核
+     * USART 波特率（115200）与 FreeRTOS tick（500 Hz）。
+     */
     Delay_Init();
     USART_Printf_Init(115200);
 

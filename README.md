@@ -124,6 +124,7 @@ docs/                硬件与固件文档
 | 故障回读 | ✅ | U13 `FLG` 低有效已反相，状态行每秒上报 |
 | 插件总线分帧 | ✅ | USART2 115200，`\n` 成行，≤512 B，~6 ms 半行丢弃 |
 | 台架命令台 | ✅ | `help / stat / ch / mask / adc / cal`，ASCII（仅台架） |
+| SWD 监视 | ✅ | `tools/monitor.sh`（无串口也能看掩码/电流/外部 ADC） |
 | DDCP 协议层 | 🅿️ 纯待办 | 子模块 `third_party/ddcp` 为空，暂不排期；接缝 `axk_ddcp_line_set_handler()` 已就位 |
 
 日志口每秒一行状态、台架命令清单、DDCP 接缝与已知限制见 **[docs/firmware.md](docs/firmware.md)**。
@@ -156,7 +157,8 @@ OpenOCD 烧录/调试：
 ```bash
 cmake --build build -j              # 出 elf
 tools/flash.sh                      # 烧录 build/AiPi-MagicV1-Power.elf（校验 + 复位）
-tools/gdbserver.sh &                # OpenOCD GDB server，:3333
+tools/monitor.sh                    # SWD 监视：掩码/故障/六路电流/外部 ADC，每秒一行
+tools/gdbserver.sh &                # OpenOCD GDB server，:3333（gdb 调试用）
 ```
 
 排错与完整命令见 [docs/build.md §5](docs/build.md)。串口日志走 USART1 / PA9 / 115200（只输出）。

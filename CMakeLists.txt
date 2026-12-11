@@ -110,7 +110,6 @@ set(SRC_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/queue.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/stream_buffer.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/tasks.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/timers.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/portable/GCC/RISC-V/port.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/portable/GCC/RISC-V/portASM.S"
     "${CMAKE_CURRENT_SOURCE_DIR}/FreeRTOS/portable/MemMang/heap_4.c"

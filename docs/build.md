@@ -70,13 +70,13 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 ## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 20176 B / 32768 B  (62%)       .text 20020 + .data 156
-RAM:  .data 156 + .bss 7348 + .stack 2048 = 9552 B / 10240 B (93%)
+FLASH 17712 B / 32768 B  (54%)       .text 17556 + .data 156
+RAM:  .data 156 + .bss 7284 + .stack 2048 = 9488 B / 10240 B (93%)
 ```
 
 - 栈 2 KB 由链接脚本固定在 RAM 顶部（`__stack_size = 2048`），FreeRTOS 中断栈复用同一段；
-- 堆 5 KB 在 `.bss` 里（`ucHeap`）：idle + timer + `pwr_status`（256 字）+ `pwr_bus`（192 字）
-  约 3.8 KB，余量约 1.2 KB；
+- 堆 5 KB 在 `.bss` 里（`ucHeap`）：idle（256 字）+ `pwr_status`（384 字）+ `pwr_bus`（256 字）
+  约 3.5 KB，余量约 1.5 KB；`configUSE_TIMERS=0`（不用软件定时器，省 1 KB 堆和 timer 任务）；
 - 分帧层双缓冲 2 × 513 B 常驻 `.bss`，是静态 RAM 的第二大块；
 - **链接器会做区间重叠检查**：`.bss` 长到顶到 `.stack` 会直接报
   `section .stack VMA [...] overlaps section .bss VMA [...]`，不会静默越界（实测踩过一次）。
@@ -118,6 +118,7 @@ tools/toolchain/bin/riscv-none-elf-gdb build/AiPi-MagicV1-Power.elf \
 | `lsusb` 里看不到 `1a86:8010` | WCH-LinkE 没映射进 WSL | Windows 侧 `usbipd list` → `usbipd attach --wsl` |
 | 能识别适配器但连不上、降速仍失败 | 芯片在低功耗/复位被外部保持，或线太长 | `OPENOCD_SPEED=500`；缩短 SWD 线；检查 R21/C15 复位电路 |
 | 烧录/校验失败、读不出 Flash | 芯片开启了读保护（代码保护） | 先解除读保护（WCH-LinkUtility 或 ISP 工具，**会全片擦除**），再烧录 |
+| 串口日志全是乱码（但字节数看着对） | `SystemCoreClock` 与实际时钟不一致 → 实际波特率不是 115200 | 用 `tools/monitor.sh` 或读 `RCC_CFGR0` 核对时钟；本板 HSE 未起振，实际 120 MHz |
 
 **日志口（可选，USART1 / PA9 / 115200 8N1）**
 

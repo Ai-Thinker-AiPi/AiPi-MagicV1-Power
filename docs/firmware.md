@@ -55,11 +55,28 @@
 
 | 任务 | 优先级 | 栈（字） | 周期 | 行为 |
 |---|---|---|---|---|
-| `pwr_bus` | 4 | 192 | 2 ms | 轮询分帧层，交付整行给已注册处理器 |
-| `pwr_status` | 3 | 256 | 1 s | `axk_power_current_read_all()` 后打印状态行 |
-| idle / timer | — | 各 256 | — | FreeRTOS 内核任务 |
+| `pwr_bus` | 4 | 256 | 2 ms | 轮询分帧层，交付整行给已注册处理器 |
+| `pwr_status` | 3 | 384 | 1 s | `axk_power_current_read_all()` 后打印状态行、更新遥测快照 |
+| idle | — | 256 | — | FreeRTOS 内核任务（`configUSE_TIMERS=0`，无 timer 任务） |
 
-## 5. 台架命令（USART2，115200，一行一条）
+堆 5 KB；关掉 timer 任务是为了给 `pwr_status` 的 `printf` 留栈空间——早期 256 字栈 + timer 任务
+曾把固件跑挂（见 §8 ⑥）。
+
+## 5. 时钟口径（很重要）
+
+| 项 | 实测 | 依据 |
+|---|---|---|
+| HSE | **未起振**（`RCC_CTLR.HSERDY=0`） | SWD 读寄存器，待查晶振 |
+| SYSCLK | **120 MHz**（HSI 8 MHz × PLL 15） | `RCC_CFGR0=0x0034040A`，FreeRTOS tick 实测 500 Hz |
+| PCLK2 | 120 MHz（`PPRE2=/1`） | USART1 `BRR=0x411` → 115200 |
+| 配置入口 | `system_ch32v20x.c` 选 `SYSCLK_FREQ_120MHz_HSI` | 与实测一致 |
+
+> ⚠️ 踩过的坑：模板默认 `SYSCLK_FREQ_96MHz_HSE`，HSE 起不来时该档**静默跳过**时钟配置，
+> 芯片实际跑 120 MHz，而 `SystemCoreClock` 仍写 96 MHz → USART 实际 144 kbaud
+> （上位机按 115200 收全是乱码）、tick 变 629 Hz。
+> **日志乱码先查「SystemCoreClock 与实际时钟是否一致」，再看波特率**。
+
+## 6. 台架命令（USART2，115200，一行一条）
 
 | 命令 | 说明 | 应答 |
 |---|---|---|
@@ -90,14 +107,16 @@ OK adc mA=118,0,0,0,0,0 exp=3mV in=6mV
 
 ```
 === AiPi-MagicV1 Power ===
-SYSCLK : 96000000 Hz
+SYSCLK : 120000000 Hz
 CHIPID : 20320518
 Kernel : FreeRTOS V10.4.6
 Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)
 Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)
-Offset : CH1=4mV CH2=3mV CH3=5mV CH4=4mV CH5=3mV CH6=4mV
-[PWR] mask=0x01 flg=0 drop=0 | CH1=  118mA CH2=    0mA CH3=    0mA CH4=    0mA CH5=    0mA CH6=    0mA | EXP=   3mV in=    6mV
+Offset : CH1=6mV CH2=6mV CH3=6mV CH4=6mV CH5=7mV CH6=6mV
+[PWR] mask=0x00 flg=0 drop=0 | CH1=    0mA CH2=    0mA ... | EXP=   7mV in=   14mV
 ```
+
+实测 1.00 Hz（10 s 正好 10 行），可作为「时钟/波特率是否对准」的验收判据。
 
 ## 7. DDCP 接缝（纯待办，暂不排期）
 
@@ -124,6 +143,8 @@ axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0
 | ④ | 零漂随温度漂移 | 上电校准一次；温漂大时应定期 `cal`（需停负载） |
 | ⑤ | SWD 已可烧录 | 板上焊盘引出，WCH-LinkE + OpenOCD 可用（[build.md §5](build.md)）；原理图网表仍只有网络标号，无排针符号 |
 | ⑥ | `PB5` 未驱动 | 由 VBUS 分压自使能，软件关断需改推挽输出并注意 4.5 V 电平域 |
+| ⑦ | HSE 未起振 | 板上 8 MHz 晶振未起振（`HSERDY=0`），系统走 HSI；功能正常但时钟精度依赖 HSI，待查晶振/负载电容 |
+| ⑧ | 内存余量小 | RAM 已用 93%，堆 5 KB、状态任务 384 字；再加任务/缓冲需先减堆或降缓冲 |
 
 ## 9. 待办
 
