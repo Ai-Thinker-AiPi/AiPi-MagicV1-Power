@@ -13,6 +13,7 @@
 #include "task.h"
 
 #include "axk_board.h"
+#include "axk_clock.h"
 #include "axk_console.h"
 #include "axk_ddcp_line.h"
 #include "axk_power_adc.h"
@@ -92,7 +93,8 @@ static void axk_print_banner(void)
     uint8_t  ch;
 
     printf("\r\n=== AiPi-MagicV1 Power ===\r\n");
-    printf("SYSCLK : %u Hz\r\n", (unsigned)SystemCoreClock);
+    printf("SYSCLK : %u Hz (%s)\r\n", (unsigned)SystemCoreClock,
+           (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x18" : "HSI 8MHz x18");
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());
     printf("Kernel : FreeRTOS %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)\r\n");
@@ -117,12 +119,13 @@ int main(void)
 {
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_1);
     SystemCoreClockUpdate();
-    /* 时钟口径：板上 HSE 未起振（RCC_CTLR.HSERDY=0），系统走 HSI PLL，
-     * RCC_CFGR0 实测为 HSI x15 = 120 MHz，故 system_ch32v20x.c 选
-     * SYSCLK_FREQ_120MHz_HSI 档；若改用外部晶振需同步改回 HSE 档并复核
-     * USART 波特率（115200）与 FreeRTOS tick（500 Hz）。
-     */
     Delay_Init();
+
+    /* 时钟：优先外置 8 MHz 晶振 x18 = 144 MHz，未起振则回落 HSI x18 */
+    (void)axk_clock_init();
+    SystemCoreClockUpdate();
+    Delay_Init();
+
     USART_Printf_Init(115200);
 
     if (axk_power_ch_init() != AXK_OK) {

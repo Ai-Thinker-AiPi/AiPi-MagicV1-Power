@@ -66,16 +66,17 @@
 
 | 项 | 实测 | 依据 |
 |---|---|---|
-| HSE 硬件 | **正常**：手动置 `HSEON` 后 `HSERDY` 在 1 s 内起来 | SWD 实测，晶振/负载电容没问题 |
-| HSE 是否被固件启用 | **否**（运行时 `CTLR.HSEON=0`、`CFGR.PLLSRC=0`）。厂商 `SetSysClockTo120_HSE()` 的代码路径经反汇编确认存在，但实测未生效；把 `HSE_STARTUP_TIMEOUT` 从 `0x1000` 加到 `0xFFFF`（≈80 ms）仍无变化 | 结论：不复用厂商函数，见下方「要不要用晶振」 |
-| SYSCLK | **120 MHz**（HSI 8 MHz × PLL 15，即 ROM 默认档） | `RCC_CFGR0=0x0034040A`，USART 115200 + 日志实测 1.00 Hz |
-| PCLK2 | 120 MHz（`PPRE2=/1`） | USART1 `BRR=0x411` → 115200 |
-| 配置入口 | `system_ch32v20x.c` 选 `SYSCLK_FREQ_120MHz_HSI` | 与实测一致，行为确定 |
+| SYSCLK | **144 MHz**（HSE 8 MHz × PLL 18） | 启动横幅 `SYSCLK : 144000000 Hz (HSE 8MHz x18)` |
+| 分频 | AHB 144 / **APB2 72** / APB1 72 | APB2 取 /2 是为让 ADC = 72/8 = **9 MHz**（器件上限 14 MHz） |
+| 时钟源 | 外置晶振优先，失败回落 HSI（同为 144 MHz） | `axk_clock_init()`：拉 `HSEON` → 最长等 200 ms（起振即退）→ 成功用 HSE、否则 HSI |
+| 厂商配置 | **停用**：`system_ch32v20x.c` 里所有 `SYSCLK_*` 已注释 | 厂商 HSE 分支实测不生效（见下） |
 
-> **要不要用晶振**：晶振硬件没问题，但厂商自适应不可靠（HSE 分支实测不生效）。要拿到晶振精度
-> （±20 ppm vs HSI ±1%）得自己写时钟初始化：拉高 `HSEON` → 长超时轮询 `HSERDY` → 成功则
-> `PLLSRC_HSE | PLLMUL15`，失败则回落 `HSI | EXTEN_PLL_HSI_PRE | PLLMUL15`，两条都是 120 MHz。
-> 目前按 HSI 120 MHz 运行，115200 通信与 1 Hz 节拍实测正常，列为待办。
+> **为什么绕开厂商代码**：模板的 `SetSysClockTo120_HSE()` 在本板实测不生效（运行时 `HSEON=0`），
+> 把 `HSE_STARTUP_TIMEOUT` 从 `0x1000` 加到 `0xFFFF` 也没用；现在的 `axk_clock_init()` 自己做
+> 「使能 → 等起振 → 配 PLL → 切时钟」，并在启动横幅里打印实际时钟源，是否用上晶振一眼可见。
+>
+> ⚠️ **调试副作用**：SWD 连接（gdb attach）会扰动时钟——表现为 `CFGR` 回到 `0x0034040A`、
+> 日志突然变乱码、tick 变 ~420 Hz。判断时钟请以**复位后的启动横幅**为准；调试完复位一次即可恢复。
 
 > ⚠️ 踩过的坑：模板默认 `SYSCLK_FREQ_96MHz_HSE`，HSE 起不来时该档**静默跳过**时钟配置，
 > 芯片实际跑 120 MHz，而 `SystemCoreClock` 仍写 96 MHz → USART 实际 144 kbaud

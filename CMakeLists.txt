@@ -74,6 +74,7 @@ add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=..)
 # ---------------------------------------------------------------------------
 set(SRC_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/User/main.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_clock.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_ch.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_adc.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_current.c"

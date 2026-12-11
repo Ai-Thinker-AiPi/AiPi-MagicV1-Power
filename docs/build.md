@@ -70,7 +70,7 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 ## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 17776 B / 32768 B  (54%)       .text 17620 + .data 156
+FLASH 17968 B / 32768 B  (55%)       .text 17812 + .data 156
 RAM:  .data 156 + .bss 6732 + .stack 1536 = 8424 B / 10240 B (82%)
 ```
 

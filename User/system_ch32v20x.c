@@ -30,7 +30,8 @@
 //#define SYSCLK_FREQ_56MHz_HSI  56000000
 //#define SYSCLK_FREQ_72MHz_HSI  72000000
 //#define SYSCLK_FREQ_96MHz_HSI  96000000
-#define SYSCLK_FREQ_120MHz_HSI  120000000
+//#define SYSCLK_FREQ_120MHz_HSI  120000000
+/* AiPi: 时钟由 axk_clock_init() 统一配置（HSE 优先 144 MHz），此处不再选档 */
 //#define SYSCLK_FREQ_144MHz_HSI  144000000
 
 /* Clock Definitions */
