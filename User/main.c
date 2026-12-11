@@ -23,9 +23,9 @@
 #include "ch32v20x_iwdg.h"
 
 #define AXK_TASK_STATUS_PRIO    3U      /**< 状态任务优先级 */
-#define AXK_TASK_STATUS_STACK   384U    /**< 状态任务栈（字） */
+#define AXK_TASK_STATUS_STACK   320U    /**< 状态任务栈（字）；实测用 186 字 */
 #define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
-#define AXK_TASK_BUS_STACK      256U    /**< 总线任务栈（字） */
+#define AXK_TASK_BUS_STACK      512U    /**< 总线任务栈（字）；DDCP tools/list 路径实测会超出 256 字 */
 #define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
 #define AXK_STATUS_PERIOD_MS    250U    /**< 状态上报周期（ms），联调期 4 Hz；单行 ~130 B，115200 下约占 5% 带宽 */
 
