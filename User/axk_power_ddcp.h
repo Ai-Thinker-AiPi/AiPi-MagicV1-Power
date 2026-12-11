@@ -37,4 +37,14 @@ int32_t axk_power_ddcp_init(void);
  */
 int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
 
+/**
+ * @brief 读取 DDCP 统计（联调时看总线是否真有报文进来）
+ *
+ * @param[out] *req     已处理请求数，可空
+ * @param[out] *err     应答失败/坏行数，可空
+ * @param[out] *ready   是否已收到 notifications/initialized，可空
+ * @return     void
+ */
+void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready);
+
 #endif /* AXK_POWER_DDCP_H */

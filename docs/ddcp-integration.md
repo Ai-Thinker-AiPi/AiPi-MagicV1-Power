@@ -1,0 +1,99 @@
+# DDCP 联调约定（Power 板 ↔ BL618DG 主控）
+
+> 版本 2026-12-11 ｜ 固件侧实现在 `User/axk_power_ddcp.c`，协议实现来自子模块 `third_party/ddcp`
+> 角色：**Power 板 = MCP server（插件端）**，BL618DG = MCP client（设备端）
+
+## 1. 物理层
+
+| 项 | 值 |
+|---|---|
+| 接口 | USART2（Power 板 PA2=TX / PA3=RX）→ U36-5 = `EXT_TXD`、U36-3 = `EXT_RXD` |
+| 参数 | **115200 8N1，无流控** |
+| 分帧 | 一行一条 JSON，`\n` 结尾；单行 ≤ 512 字节；`\r` 会被忽略 |
+| 禁止 | 总线上不得出现非 JSON 内容（日志走 USART1/PA9） |
+
+## 2. 会话时序
+
+```
+client → server : initialize (id=1)
+server → client : result{protocolVersion, capabilities{tools{}}, serverInfo}
+client → server : notifications/initialized          (无 id，不应答)
+client → server : tools/list (id=2)                  → result.tools[15]
+client → server : tools/call (id=3, name="1.1", arguments{value:1})
+server → client : result{value:N}                    （紧凑形态）
+client → server : ping (id=4)                        → result{}
+```
+
+应答时限 100 ms；超时重发一次，**动作必须幂等**（本板 `ch*`/`mask` 都是"设目标状态"，天然幂等）。
+
+## 3. 能力表（`plugin_id = 1`）
+
+| cap | alias | 入参 value | 出参 value | 说明 |
+|---|---|---|---|---|
+| 1.1–1.6 | `ch1`…`ch6` | 1 = 开，0 = 关 | 当前 6 位掩码（bit0=CH1） | 对应 U2…U7（EN 分别 PB7/PB4/PB3/PA10/PA15/PA12） |
+| 1.7–1.12 | `cur1`…`cur6` | 忽略 | 该路电流 **mA**（±32767 饱和） | 读遥测快照（1 s 更新），不触发采样 |
+| 1.13 | `mask` | 0–63 | 当前掩码 | 一次设定六路；>63 返回错误 |
+| 1.14 | `flg` | 忽略 | 0 正常 / 1 故障 | U13 AP22814 的 FLG（低有效已反相） |
+| 1.15 | `exp` | 忽略 | 外部 ADC 还原电压 **mV**（饱和 int16） | 1:1 分压，实际输入 = 采样 ×2 |
+
+通道与采样一一对应（已按网表核对）：
+
+| 通道 | 使能引脚 | 电流采样脚 |
+|---|---|---|
+| CH1 | PB7 | PA0（ADC_IN0） |
+| CH2 | PB4 | PB1（ADC_IN9） |
+| CH3 | PB3 | PA7（ADC_IN7） |
+| CH4 | PA10 | PA6（ADC_IN6） |
+| CH5 | PA15 | PA5（ADC_IN5） |
+| CH6 | PA12 | PA4（ADC_IN4） |
+
+## 4. 错误约定（本固件当前行为）
+
+| 情况 | 应答 |
+|---|---|
+| 未知工具名 | `error.code = -32601` |
+| 入参越界（如 `ch 值=2`、`mask=64`） | `error.code = -32603`（插件把 `exec` 返回非 OK 统一映射为内部错误） |
+| 非法 JSON / 缺 `method` | 由协议层判 `-32700` / `-32600`，并计入 `errors` |
+| 未知 method | `-32601` |
+
+> 注：若希望"参数非法"规范化为 `-32602`，需要改子模块的 `axk_ddcp_plugin.c`，暂不改。
+
+## 5. 观测点（不用抓包也能看总线是否通）
+
+USART1 日志每秒一行，末尾新增 DDCP 统计：
+
+```
+[PWR] mask=0x00 flg=0 drop=0 | CH1= 0mA ... | EXP= 7mV in= 14mV | ddcp=<请求数>/<错误数>/<已握手>
+```
+
+- `ddcp=0/0/0`：没有任何报文进来（检查接线/波特率）；
+- `ddcp` 请求数增长、`已握手=1`：会话正常；
+- 错误数增长：报文被拒（多半是 JSON 格式或能力名不对）。
+
+## 6. 联调步骤
+
+**方式 A：PC 客户端（BL618 驱动未就绪时先用这个）**
+
+```bash
+sudo python3 tools/ddcp_client.py --port /dev/ttyACM0          # 只写 0，安全
+sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 会真的拉高通道
+```
+脚本会跑：`initialize → notifications/initialized → tools/list → ping → 15 条 tools/call → 负例`，
+逐条打印应答；它同时是 BL618 侧驱动的参考实现。
+
+**方式 B：BL618DG 驱动**
+
+按第 2 节时序实现即可，注意事项：
+1. 每次 `tools/call` 只发 `{"value": N}`，不要带 `inputSchema` 之类多余字段；
+2. `id` 必须是整数且原样回显匹配；超时（100 ms）用**同 id 同参数**重发；
+3. 收到非 `{` 开头的行要丢弃（过渡期总线上可能还有台架命令台的 ASCII 应答）；
+4. 握手前发 `tools/call` 也能执行（本实现不强制），但建议按规范先握手。
+
+## 7. 已知限制
+
+| # | 项 | 说明 |
+|---|---|---|
+| ① | 台架命令台仍在同一总线 | 过渡期并存：`{` 开头走 DDCP，其余走 ASCII 命令；量产前 `AXK_CONSOLE_ENABLE=0` |
+| ② | 电流是 1 s 快照 | `cur*` 返回最近一次采样的值，不是即时值；要快响应需改采样周期 + 事件上报（≤10 Hz） |
+| ③ | 超量程无钳位 | >2 A 时读数继续上涨（SY6280 自身限流），固件不置 over 标志 |
+| ④ | 未做事件上报 | `send_event` 已实现但未调用；通道状态变化暂不上报 |

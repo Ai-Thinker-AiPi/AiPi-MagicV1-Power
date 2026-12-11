@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""DDCP 设备侧客户端（PC 台架用）：对 Power 板跑一遍 MCP 会话。
+
+用途
+----
+- BL618DG 侧驱动还没就绪时，先用 PC 验证 Power 板的 DDCP 插件；
+- 作为 BL618 侧驱动的**参考实现**：本脚本发出的每一条报文都是驱动该发的。
+
+接线
+----
+板子 USART2：U36-5 = EXT_TXD（板 → PC RX）、U36-3 = EXT_RXD（PC TX → 板），GND 共地。
+115200 8N1。
+
+用法
+----
+    python3 tools/ddcp_client.py --port /dev/ttyACM0
+    python3 tools/ddcp_client.py --port COM7 --baud 115200
+    python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 允许把通道打开
+
+安全：默认所有 ch/mask 调用只写 0（关断），不会给负载上电；要验证导通必须显式加
+`--enable-ch`，且逐个通道、写 1 后再写 0 复原。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+try:
+    import serial
+except ImportError:  # pragma: no cover
+    sys.exit("需要 pyserial：pip install pyserial")
+
+PROTOCOL_VERSION = "2025-06-18"
+PLUGIN_ID = 1
+
+# cap_id -> (方法名, 测试入参)
+CAPS = {
+    1: ("ch1", 0),
+    2: ("ch2", 0),
+    3: ("ch3", 0),
+    4: ("ch4", 0),
+    5: ("ch5", 0),
+    6: ("ch6", 0),
+    7: ("cur1", 0),
+    8: ("cur2", 0),
+    9: ("cur3", 0),
+    10: ("cur4", 0),
+    11: ("cur5", 0),
+    12: ("cur6", 0),
+    13: ("mask", 0),
+    14: ("flg", 0),
+    15: ("exp", 0),
+}
+
+
+class Client:
+    """极简 DDCP 客户端：一行一条 JSON，按 id 匹配应答。"""
+
+    def __init__(self, port: str, baud: int, timeout: float) -> None:
+        self.ser = serial.Serial(port, baud, timeout=0.05)
+        self.timeout = timeout
+        self.next_id = 1
+        self.failures: list[str] = []
+        time.sleep(0.2)
+        self.ser.reset_input_buffer()
+
+    def close(self) -> None:
+        self.ser.close()
+
+    def send_raw(self, payload: dict | str) -> None:
+        line = payload if isinstance(payload, str) else json.dumps(payload, separators=(",", ":"))
+        self.ser.write(line.encode("utf-8") + b"\n")
+        self.ser.flush()
+
+    def read_line(self, deadline: float) -> str | None:
+        buf = b""
+        while time.time() < deadline:
+            chunk = self.ser.read(1)
+            if not chunk:
+                continue
+            if chunk == b"\n":
+                return buf.decode("utf-8", "replace").strip("\r")
+            buf += chunk
+            if len(buf) > 1024:
+                buf = b""
+        return None
+
+    def request(self, method: str, params: dict | None, expect_id: int | None = None) -> dict | None:
+        req_id = self.next_id if expect_id is None else expect_id
+        self.next_id = req_id + 1
+        msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            msg["params"] = params
+        self.send_raw(msg)
+
+        deadline = time.time() + self.timeout
+        while True:
+            line = self.read_line(deadline)
+            if line is None:
+                self.failures.append(f"{method}: 无应答（id={req_id}）")
+                print(f"  [FAIL] {method} id={req_id}: 超时无应答")
+                return None
+            if not line.startswith("{"):
+                print(f"  [skip] 非 JSON 行: {line!r}")
+                continue
+            try:
+                resp = json.loads(line)
+            except json.JSONDecodeError:
+                print(f"  [skip] 解析失败: {line!r}")
+                continue
+            if resp.get("id") != req_id:
+                print(f"  [skip] id 不匹配（期望 {req_id}，收到 {resp.get('id')}）")
+                continue
+            return resp
+
+    def notify(self, method: str, params: dict | None = None) -> None:
+        msg = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        self.send_raw(msg)
+
+
+def call_cap(cli: Client, cap_id: int, name: str, value: int) -> None:
+    resp = cli.request("tools/call", {"name": f"{PLUGIN_ID}.{cap_id}", "arguments": {"value": value}})
+    if resp is None:
+        return
+    if "error" in resp:
+        code = resp["error"].get("code")
+        print(f"  [ERR ] 1.{cap_id} {name:5s} value={value:<3d} → error {code}")
+        return
+    result = resp.get("result", {})
+    if "value" in result:
+        print(f"  [ OK ] 1.{cap_id} {name:5s} value={value:<3d} → {result['value']}")
+    elif result.get("isError"):
+        print(f"  [ERR ] 1.{cap_id} {name:5s} value={value:<3d} → result.isError")
+    else:
+        print(f"  [ ?? ] 1.{cap_id} {name:5s} → {json.dumps(result, ensure_ascii=False)}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="DDCP 设备侧客户端（Power 板台架验证）")
+    ap.add_argument("--port", default="/dev/ttyACM0")
+    ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--timeout", type=float, default=1.0, help="单次请求等待上限（秒）")
+    ap.add_argument("--enable-ch", action="store_true", help="允许把通道打开（默认只写 0）")
+    args = ap.parse_args()
+
+    cli = Client(args.port, args.baud, args.timeout)
+    ok = True
+    try:
+        # 1) 握手
+        print("[1] initialize")
+        resp = cli.request("initialize", {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "power-ddcp-client", "version": "0.1.0"},
+        })
+        if not resp or "result" not in resp:
+            print("  [FAIL] 没有拿到 initialize 结果")
+            return 2
+        info = resp["result"]
+        print(f"  protocolVersion = {info.get('protocolVersion')}")
+        print(f"  serverInfo      = {info.get('serverInfo')}")
+        print(f"  capabilities    = {info.get('capabilities')}")
+
+        # 2) 握手完成通知（无应答）
+        cli.notify("notifications/initialized")
+
+        # 3) 能力枚举
+        print("[2] tools/list")
+        resp = cli.request("tools/list", {})
+        tools = (resp or {}).get("result", {}).get("tools", [])
+        print(f"  工具数 = {len(tools)}")
+        for tool in tools:
+            print(f"    {tool.get('name'):>5s}  {tool.get('description', '')}")
+        if len(tools) != len(CAPS):
+            cli.failures.append(f"tools/list 条目数 {len(tools)} != {len(CAPS)}")
+
+        # 4) 心跳
+        print("[3] ping")
+        resp = cli.request("ping", None)
+        print(f"  → {json.dumps((resp or {}).get('result'), ensure_ascii=False)}")
+
+        # 5) 逐条能力
+        print("[4] tools/call（默认只写 0；加 --enable-ch 才会拉高通道）")
+        for cap_id, (name, value) in CAPS.items():
+            if name.startswith("ch") and args.enable_ch:
+                call_cap(cli, cap_id, name, 1)
+                time.sleep(0.2)
+                call_cap(cli, cap_id, name, 0)
+            else:
+                call_cap(cli, cap_id, name, value)
+
+        # 6) 负例：不存在的工具 → -32601
+        print("[5] 负例 tools/call name=1.99")
+        resp = cli.request("tools/call", {"name": f"{PLUGIN_ID}.99", "arguments": {"value": 0}})
+        code = (resp or {}).get("error", {}).get("code")
+        print(f"  → error code {code}（期望 -32601）")
+        if code != -32601:
+            cli.failures.append(f"未知工具未返回 -32601（实际 {code}）")
+    finally:
+        cli.close()
+
+    print()
+    if cli.failures:
+        print(f"结果：{len(cli.failures)} 项异常")
+        for item in cli.failures:
+            print(f"  - {item}")
+        return 1
+
+    print("结果：全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

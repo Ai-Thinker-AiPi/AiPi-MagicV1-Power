@@ -33,6 +33,9 @@ axk_power_current_t g_axk_telemetry;      /**< 最近一次采样（供 SWD 观�
 volatile uint32_t   g_axk_telemetry_cnt;  /**< 采样计数，SWD 观察心跳用 */
 static TaskHandle_t s_axk_bus_task;            /**< 总线任务句柄（查栈水位用） */
 static uint32_t     s_axk_status_cnt;            /**< 状态任务循环计数（每 30 s 打水位） */
+static uint32_t     s_axk_ddcp_req;              /**< DDCP 已处理请求数（状态行显示） */
+static uint32_t     s_axk_ddcp_err;              /**< DDCP 坏行/失败数 */
+static uint8_t      s_axk_ddcp_ready;            /**< DDCP 是否已完成初始化握手 */
 
 /**
  * @brief 状态任务：每秒读取一次六路电流与外部 ADC 并打印
@@ -49,6 +52,7 @@ static void axk_task_status(void *param)
     (void)param;
 
     for (;;) {
+        axk_power_ddcp_get_stats(&s_axk_ddcp_req, &s_axk_ddcp_err, &s_axk_ddcp_ready);
         if (axk_power_current_read_all(&cur) == AXK_OK) {
             g_axk_telemetry = cur;
             g_axk_telemetry_cnt++;
@@ -59,8 +63,9 @@ static void axk_task_status(void *param)
             for (idx = 0U; idx < AXK_CURRENT_CH_NUM; idx++) {
                 printf("CH%u=%5dmA ", (unsigned)(idx + 1U), (int)cur.ma[idx]);
             }
-            printf("| EXP=%4umV in=%5umV\r\n",
-                   (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv);
+            printf("| EXP=%4umV in=%5umV | ddcp=%u/%u/%u\r\n",
+                   (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv,
+                   (unsigned)s_axk_ddcp_req, (unsigned)s_axk_ddcp_err, (unsigned)s_axk_ddcp_ready);
         } else {
             printf("[PWR] current read failed\r\n");
         }

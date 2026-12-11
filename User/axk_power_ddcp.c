@@ -339,6 +339,27 @@ int32_t axk_power_ddcp_init(void)
 }
 
 /**
+ * @brief 读取 DDCP 统计（联调时看总线是否真有报文进来）
+ *
+ * @param[out] *req     已处理请求数，可空
+ * @param[out] *err     应答失败/坏行数，可空
+ * @param[out] *ready   是否已收到 notifications/initialized，可空
+ * @return     void
+ */
+void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
+{
+    if (req != NULL) {
+        *req = s_axk_ddcp_plugin.requests;
+    }
+    if (err != NULL) {
+        *err = s_axk_ddcp_plugin.errors;
+    }
+    if (ready != NULL) {
+        *ready = s_axk_ddcp_plugin.initialized;
+    }
+}
+
+/**
  * @brief 上报一条事件（通道状态变化等）
  *
  * @param[in]  cap_id   能力编号
