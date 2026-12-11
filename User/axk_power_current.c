@@ -51,8 +51,9 @@ int32_t axk_power_current_calibrate(void)
     int32_t  ret;
     uint8_t  ch;
 
-    /* 校准前显式全关，同时借 all_off 的返回值确认 ch 模块已初始化 */
-    if (axk_power_ch_all_off() != AXK_OK) {
+    /* 前置条件必须由调用方满足：通道驱动已初始化，且六路确实全关。
+     * 这里只**拒绝**，不替调用方关通道——校准顺手切断负载不是固件该做的决定。 */
+    if (axk_power_ch_is_ready() == 0U) {
         return AXK_ERR_STATE;
     }
     if (axk_power_ch_get_mask() != 0UL) {

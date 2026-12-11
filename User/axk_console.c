@@ -228,7 +228,7 @@ static void axk_console_calibrate(void)
  * @param[in]  len      行长度
  * @return    void
  */
-static void axk_console_on_line(const char *line, uint16_t len)
+void axk_console_handle_line(const char *line, uint16_t len)
 {
     char   *tok[4];
     uint8_t cnt;
@@ -276,7 +276,7 @@ static void axk_console_on_line(const char *line, uint16_t len)
  */
 int32_t axk_console_init(void)
 {
-    return axk_ddcp_line_set_handler(axk_console_on_line);
+    return axk_ddcp_line_set_handler(axk_console_handle_line);
 }
 
 #else
@@ -289,6 +289,19 @@ int32_t axk_console_init(void)
 int32_t axk_console_init(void)
 {
     return AXK_OK;
+}
+
+/**
+ * @brief 命令台关闭时的整行处理空实现
+ *
+ * @param[in] *line  行内容（未使用）
+ * @param[in]  len   行长度（未使用）
+ * @return     void
+ */
+void axk_console_handle_line(const char *line, uint16_t len)
+{
+    (void)line;
+    (void)len;
 }
 
 #endif /* AXK_CONSOLE_ENABLE */

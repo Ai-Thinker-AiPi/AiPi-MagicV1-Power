@@ -70,13 +70,13 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 ## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 18724 B / 32768 B  (57%)       .text 18568 + .data 156
-RAM:  .data 156 + .bss 7252 + .stack 1536 = 8944 B / 10240 B (87%)
+FLASH 25588 B / 32768 B  (78%)       .text 25432 + .data 156   （含 DDCP 报文层 + 插件实现 ≈6.9 KB）
+RAM:  .data 156 + .bss 7304 + .stack 1536 = 8996 B / 10240 B (88%)
 ```
 
 - 栈 2 KB 由链接脚本固定在 RAM 顶部（`__stack_size = 2048`），FreeRTOS 中断栈复用同一段；
 - 堆 **5120 B** 在 `.bss` 里（`ucHeap`）：idle（256 字）+ `pwr_status`（384 字）+ `pwr_bus`（256 字）
-  + TCB，实测空闲 1120 B；`configUSE_TIMERS=0`（不用软件定时器，省 1 KB 堆和 timer 任务）；
+  + TCB，实测空闲 608 B（DDCP 插件占 564 B，已从堆回收 512 B）；`configUSE_TIMERS=0`（省 1 KB 堆与 timer 任务）；
 - 已开 `configCHECK_FOR_STACK_OVERFLOW=2` + `vApplicationStackOverflowHook`（打印任务名后复位）、
   `configUSE_MALLOC_FAILED_HOOK`、`INCLUDE_uxTaskGetStackHighWaterMark`；状态任务每 30 s 打一行
   `[STK] status=<空闲字> bus=<空闲字> heap=<字节>`，实测 status 余 222/384 字、bus 余 214/256 字；

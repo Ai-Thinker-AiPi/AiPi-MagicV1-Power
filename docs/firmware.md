@@ -137,7 +137,16 @@ Offset : CH1=6mV CH2=6mV CH3=6mV CH4=6mV CH5=7mV CH6=6mV
 > 移植只需两个回调：喂字节（我们的 USART2 接收）+ 发送整行（`axk_ddcp_line_write`）。
 > RAM 口径：插件 framer 占 513 B（`AXK_DDCP_LINE_MAX`），若接管分帧可省掉本工程 2×513 B 双缓冲。
 >
-> 现状：DDCP 协议层尚未接入固件（`axk_ddcp_line` 只做分帧，命令台挂着）。（台架命令台挂在上面），协议语义等 `third_party/ddcp` 子模块有内容后再接。
+> **2026-12-11 接入**：`User/axk_power_ddcp.c` 已把 15 条能力挂进 `axk_ddcp_plugin`，
+> 总线分发规则：**以 `{` 开头的行走 DDCP，其余走台架命令台**（过渡期并存，量产前关命令台）。
+>
+> | cap | alias | 入参 | 出参 |
+> |---|---|---|---|
+> | 1.1–1.6 | ch1…ch6 | 1=开 / 0=关 | 当前掩码 |
+> | 1.7–1.12 | cur1…cur6 | — | 该路电流 mA（遥测快照） |
+> | 1.13 | mask | 0–63 | 当前掩码 |
+> | 1.14 | flg | — | 0 正常 / 1 故障 |
+> | 1.15 | exp | — | 外部 ADC 还原电压 mV（超 int16 饱和） |（台架命令台挂在上面），协议语义等 `third_party/ddcp` 子模块有内容后再接。
 
 分帧层按 DDCP 物理层实现，协议语义留给 `third_party/ddcp` 子模块：
 
@@ -168,4 +177,5 @@ axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0
 1. （纯待办，不排期）接入 DDCP 协议层，按通道/电流/外部 ADC 定义工具表与 `plugin_id.cap_id`；
 2. 若需要过流保护：改成 10~50 ms 周期采样 + 阈值去抖，触发后关通道并上报事件（≤10 Hz）；
 3. 采样与 `FLG` 做滑动平均/去抖；
-4. 台架命令台在协议层接入后关闭。
+4. 台架命令台在正式交付前关闭（`AXK_CONSOLE_ENABLE=0`），只保留 DDCP；
+5. **DDCP 联调待接线**：USART2（U36-3/5）未接，目前只验证到"插件初始化成功、15 条能力已注册"。

@@ -51,6 +51,14 @@ int32_t axk_power_ch_set_mask(uint32_t mask);
 int32_t axk_power_ch_get(uint8_t idx);
 
 /**
+ * @brief 查询驱动是否已初始化
+ *
+ * @return uint8_t 1 = 已初始化，0 = 未初始化
+ * @note  供其他模块做前置判断（例如零漂校准），不带副作用
+ */
+uint8_t axk_power_ch_is_ready(void);
+
+/**
  * @brief 关断全部通道（幂等）
  *
  * @return int32_t 操作状态

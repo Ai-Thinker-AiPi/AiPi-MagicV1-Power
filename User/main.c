@@ -19,6 +19,7 @@
 #include "axk_power_adc.h"
 #include "axk_power_ch.h"
 #include "axk_power_current.h"
+#include "axk_power_ddcp.h"
 #include "ch32v20x_iwdg.h"
 
 #define AXK_TASK_STATUS_PRIO    3U      /**< 状态任务优先级 */
@@ -192,8 +193,9 @@ int main(void)
     if (axk_ddcp_line_init() != AXK_OK) {
         printf("[BOOT] bus init failed\r\n");
     }
-    if (axk_console_init() != AXK_OK) {
-        printf("[BOOT] console init failed\r\n");
+    /* DDCP 接管插件总线：JSON 行走协议，其余行走台架命令台（过渡期并存） */
+    if (axk_power_ddcp_init() != AXK_OK) {
+        printf("[BOOT] ddcp init failed\r\n");
     }
 
     axk_print_banner();

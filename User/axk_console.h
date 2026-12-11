@@ -16,6 +16,16 @@
 #define AXK_CONSOLE_CMD_MAX     48U     /**< 单条命令最大长度（超出直接报错） */
 
 /**
+ * @brief 处理一条完整命令（由总线分发器调用）
+ *
+ * @param[in] *line  行内容，不可为空
+ * @param[in]  len   行长度
+ * @return     void
+ * @note  只在 AXK_CONSOLE_ENABLE=1 时真正执行；否则为空实现
+ */
+void axk_console_handle_line(const char *line, uint16_t len);
+
+/**
  * @brief 注册命令台为插件总线的整行处理器
  *
  * @return int32_t 操作状态
