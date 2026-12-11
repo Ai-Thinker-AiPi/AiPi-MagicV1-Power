@@ -36,7 +36,9 @@ static volatile int16_t  s_axk_evt_val[AXK_BOARD_CH_NUM];  /**< 待上报事件�
 static char s_axk_tr_rx[AXK_DDCP_TRACE_LEN + 1U];
 static char s_axk_tr_tx[AXK_DDCP_TRACE_LEN + 1U];
 static volatile uint16_t s_axk_tr_rx_len;
+static volatile uint16_t s_axk_tr_rx_full;  /**< 真实长度（可能大于截断后的显示长度） */
 static volatile uint16_t s_axk_tr_tx_len;
+static volatile uint16_t s_axk_tr_tx_full;
 static volatile uint32_t s_axk_tr_seq;
 static uint32_t s_axk_tr_done;
 
@@ -49,13 +51,15 @@ static uint32_t s_axk_tr_done;
  * @param[in]  n     源长度
  * @return     void
  */
-static void axk_ddcp_trace_rec(char *dst, volatile uint16_t *len, const char *src, uint16_t n)
+static void axk_ddcp_trace_rec(char *dst, volatile uint16_t *len, volatile uint16_t *full,
+                               const char *src, uint16_t n)
 {
     uint16_t k = (n > AXK_DDCP_TRACE_LEN) ? AXK_DDCP_TRACE_LEN : n;
 
     (void)memcpy(dst, src, k);
     dst[k] = '\0';
-    *len = k;
+    *len  = k;
+    *full = n;
 }
 
 /**
@@ -260,7 +264,7 @@ static int32_t axk_power_ddcp_write(void *ctx, const uint8_t *buf, uint16_t len)
 {
     (void)ctx;
 
-    axk_ddcp_trace_rec(s_axk_tr_tx, &s_axk_tr_tx_len, (const char *)buf, len);
+    axk_ddcp_trace_rec(s_axk_tr_tx, &s_axk_tr_tx_len, &s_axk_tr_tx_full, (const char *)buf, len);
     s_axk_tr_seq++;                      /* 主动上报（事件）也要触发一次打印 */
 
     if (axk_ddcp_line_write((const char *)buf, len) != AXK_OK) {
@@ -289,7 +293,7 @@ static void axk_power_ddcp_on_line(const char *line, uint16_t len)
     if ((line == NULL) || (len == 0U)) {
         return;                             /* 空行/空指针：既不记录也不分发 */
     }
-    axk_ddcp_trace_rec(s_axk_tr_rx, &s_axk_tr_rx_len, line, len);
+    axk_ddcp_trace_rec(s_axk_tr_rx, &s_axk_tr_rx_len, &s_axk_tr_rx_full, line, len);
     s_axk_tr_seq++;
 
     p = line;
@@ -356,8 +360,10 @@ void axk_power_ddcp_dump_trace(void)
     s_axk_tr_done = s_axk_tr_seq;
     taskEXIT_CRITICAL();
 
-    printf("[BUS] rx %uB: %s\r\n", (unsigned)rl, rx);
-    printf("[BUS] tx %uB: %s\r\n", (unsigned)tl, tx);
+    printf("[BUS] rx %uB%s: %s\r\n", (unsigned)rl,
+           (s_axk_tr_rx_full > AXK_DDCP_TRACE_LEN) ? "(截断)" : "", rx);
+    printf("[BUS] tx %uB%s: %s\r\n", (unsigned)tl,
+           (s_axk_tr_tx_full > AXK_DDCP_TRACE_LEN) ? "(截断)" : "", tx);
 }
 
 /**
