@@ -64,18 +64,20 @@ client → server : ping (id=4)                        → result{}
 |---|---|---|
 | `{"params":{"name":"1.1","arguments":{"value":1}}}` | ✅ value=1 | **标准写法，推荐** |
 | `{"params":{"name":"1.1","value":1}}` | ✅ value=1 | 也接受（兼容松散写法） |
-| `{"params":{"name":"1.1"}}` | ⚠️ value=**0** | 缺省当 0 → **会关断该路**，不是报错 |
-| `{"params":{"name":"1.1","arguments":{}}}` | ⚠️ value=**0** | 同上 |
-| `{"params":{"name":"1.1","arguments":1}}` | ❌ 无应答 | `arguments` 必须是对象，整行被拒 |
-| `value` 为 40000（超 int16） | ❌ 无应答 | 解析器拒绝，主机只能靠超时发现 |
-| `name` 写成 `"1 .1"`（含空格） | ❌ 无应答 | 工具名必须严格 `"p.c"` |
+| `{"params":{"name":"1.1"}}` | ✅ `-32602 missing arguments.value`，**不执行** | v1.5.0 起（此前会当 0 关断） |
+| `{"params":{"name":"1.1","arguments":{}}}` | ✅ `-32602`，不执行 | 同上 |
+| `{"params":{"name":"1.1","arguments":{"value":0}}}` | ✅ 执行，回 `{"value":0}` | 显式 0 仍正常关断 |
+| `{"params":{"name":"1.1","arguments":1}}` | ✅ `-32602 invalid params` | `arguments` 必须是对象 |
+| `value` 为 40000（超 int16） | ✅ `-32602 invalid params` | v1.5.0 起（此前静默） |
+| `name` 写成 `"1 .1"`（含空格） | ✅ `-32602 invalid params` | v1.5.0 起（此前静默） |
+| 语法错（`{"id":12,"method":`） | ✅ `-32700 parse error`，**回显 id** | v1.5.0 起（此前静默） |
 | `value` 为 -1 | ✅ 透传 | 本固件按越界回 `-32002` |
 
 **结论（给主板驱动）**
 
-1. 永远带 `"arguments":{"value":N}`，N 必须落在 int16；
-2. 千万不要省 `value`——省了不会报错，而是当成 0 把端口关掉；
-3. 没收到应答就按超时重发（同 id 同参数），不要猜结果。
+1. 永远带 `"arguments":{"value":N}`，N 必须落在 int16（v1.5.0 起缺参会明确报 `-32602`）；
+2. 收到 `-32602` 说明组包有问题，**不要重发**，先修报文；
+3. 只有"完全取不到 id"的语法错才会静默；带 id 的错误都会回码，按码处理即可。
 
 ## 4. 错误约定（本固件当前行为）
 
@@ -126,10 +128,10 @@ sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 会真的�
 
 | issue | 内容 | 对本板的影响 |
 |---|---|---|
-| [#1](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/1) | 缺 `arguments.value` 被当成 0，插件无法区分"未传"与"显式 0" | 主机漏传参数会**误关断**某一路，且应答仍是成功 |
-| [#2](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/2) | 结构/参数非法但 `id` 明确时**完全无应答**（应回 `-32700` / `-32602`） | 主机只能等超时并重发，重发必然再失败，现场难定位 |
+| [#1](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/1) | 缺 `arguments.value` 被当成 0 | ✅ **v1.5.0 已修**：缺参回 `-32602` 且不调用 `exec`；显式 0 不受影响 |
+| [#2](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/2) | 结构/参数非法但 `id` 明确时无应答 | ✅ **v1.5.0 已修**：新增 `axk_ddcp_parse_diag()`，回 `-32700`/`-32602` 并回显 id |
 
-在子模块修复合入前，本板侧按 §3.5 的硬约定执行：始终发 `"arguments":{"value":N}`、`N` 落在 int16、工具名严格 `"1.N"`。
+两个修复都用 `tools/ddcp_selftest/run.sh` 固化成回归用例（缺参、参数类型错、语法错）。
 
 ## 7. 已知限制
 

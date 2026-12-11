@@ -55,6 +55,12 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"1.8\",\"arguments\":{\"value\":64}}}");
     run(&p, "other plugin id 2.1 -> 静默",
         "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"2.1\",\"arguments\":{\"value\":1}}}");
+    run(&p, "missing arguments -> -32602",
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"1.1\"}}");
+    run(&p, "arguments as number -> -32602",
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"1.1\",\"arguments\":1}}");
+    run(&p, "syntax error -> -32700",
+        "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":");
     run(&p, "unknown method",
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/frobnicate\"}");
     run(&p, "bad json",
