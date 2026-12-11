@@ -47,29 +47,35 @@ static uint8_t      s_axk_ddcp_ready;            /**< DDCP 是否已完成初始
 static void axk_task_status(void *param)
 {
     axk_power_current_t cur;
-    uint8_t             idx;
+    char                axk_drop_suffix[12];
 
     (void)param;
 
     for (;;) {
+        /* 丢弃计数非 0 才追加，正常运行时这一行更短 */
+        if (axk_ddcp_line_drop_count() != 0UL) {
+            (void)snprintf(axk_drop_suffix, sizeof(axk_drop_suffix), " x=%u",
+                           (unsigned)axk_ddcp_line_drop_count());
+        } else {
+            axk_drop_suffix[0] = '\0';
+        }
         axk_power_ddcp_get_stats(&s_axk_ddcp_req, &s_axk_ddcp_err, &s_axk_ddcp_ready);
         axk_power_ddcp_dump_trace();        /* 联调：打印最近一收一发 */
         if (axk_power_current_read_all(&cur) == AXK_OK) {
             g_axk_telemetry = cur;
             g_axk_telemetry_cnt++;
-            printf("[PWR] mask=0x%02X flg=%d drop=%u | ",
+            /* 紧凑格式（字段含义见启动横幅的日志图例），一行约 50 字节 */
+            printf("[PWR] m=%02X f=%u I=%d,%d,%d,%d,%d,%d e=%u/%u d=%u/%u/%u r=%u%s\r\n",
                    (unsigned)axk_power_ch_get_mask(),
                    (int)axk_power_ch_get_fault(),
-                   (unsigned)axk_ddcp_line_drop_count());
-            for (idx = 0U; idx < AXK_CURRENT_CH_NUM; idx++) {
-                printf("CH%u=%5dmA ", (unsigned)(idx + 1U), (int)cur.ma[idx]);
-            }
-            printf("| EXP=%4umV in=%5umV | ddcp=%u/%u/%u rx=%uB\r\n",
+                   (int)cur.ma[0], (int)cur.ma[1], (int)cur.ma[2],
+                   (int)cur.ma[3], (int)cur.ma[4], (int)cur.ma[5],
                    (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv,
                    (unsigned)s_axk_ddcp_req, (unsigned)s_axk_ddcp_err, (unsigned)s_axk_ddcp_ready,
-                   (unsigned)axk_ddcp_line_rx_bytes());
+                   (unsigned)axk_ddcp_line_rx_bytes(),
+                   axk_drop_suffix);
         } else {
-            printf("[PWR] current read failed\r\n");
+            printf("[PWR] read failed\r\n");
         }
 
         IWDG_ReloadCounter();               /* 心跳：状态任务活着就不复位 */
@@ -156,6 +162,7 @@ static void axk_print_banner(void)
     printf("Kernel : FreeRTOS %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)\r\n");
     printf("Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)\r\n");
+    printf("Log    : [PWR] m=mask f=flg I=CH1..6 mA e=exp/input mV d=ddcp req/err/init r=rx bytes\r\n");
 
     printf("Offset :");
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {

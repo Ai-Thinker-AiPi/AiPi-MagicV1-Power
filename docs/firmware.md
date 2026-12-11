@@ -124,7 +124,9 @@ Kernel : FreeRTOS V10.4.6
 Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)
 Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)
 Offset : CH1=6mV CH2=6mV CH3=6mV CH4=6mV CH5=7mV CH6=6mV
-[PWR] mask=0x00 flg=0 drop=0 | CH1=    0mA CH2=    0mA ... | EXP=   7mV in=   14mV
+[PWR] m=00 f=0 I=0,0,0,0,0,0 e=7/14 d=0/0/0 r=0        ← 约 47 B
+      m=mask  f=flg  I=CH1..6 mA  e=exp/input mV  d=ddcp req/err/init  r=rx bytes
+      （横幅里有一行 `Log : …` 图例；丢弃计数非 0 时行尾追加 ` x=<行数>`）
 ```
 
 实测 1.00 Hz（10 s 正好 10 行），可作为「时钟/波特率是否对准」的验收判据。
