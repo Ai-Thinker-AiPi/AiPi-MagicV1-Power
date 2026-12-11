@@ -20,6 +20,10 @@ obj/
 *.workspace
 *.uvguix.*
 
+# Python
+__pycache__/
+*.pyc
+
 # OS / editor
 .DS_Store
 Thumbs.db
