@@ -131,7 +131,13 @@ Offset : CH1=6mV CH2=6mV CH3=6mV CH4=6mV CH5=7mV CH6=6mV
 
 ## 7. DDCP 接缝（纯待办，暂不排期）
 
-> 现状：DDCP 只作待办登记，不投入开发。总线分帧层 `axk_ddcp_line` 已完成并在跑（台架命令台挂在上面），协议语义等 `third_party/ddcp` 子模块有内容后再接。
+> **2026-12-11 同步**：`third_party/ddcp` 已更新到 v1.2（含插件参考实现 `axk_ddcp_plugin.c`）。
+> 可直接复用的接口：`axk_ddcp_plugin_init/feed/send_event`（零分配、不依赖 RTOS），
+> 能力表 `{plugin_id, cap_id, alias(≤23B), exec(in,out)}` 上限 16 条。
+> 移植只需两个回调：喂字节（我们的 USART2 接收）+ 发送整行（`axk_ddcp_line_write`）。
+> RAM 口径：插件 framer 占 513 B（`AXK_DDCP_LINE_MAX`），若接管分帧可省掉本工程 2×513 B 双缓冲。
+>
+> 现状：DDCP 协议层尚未接入固件（`axk_ddcp_line` 只做分帧，命令台挂着）。（台架命令台挂在上面），协议语义等 `third_party/ddcp` 子模块有内容后再接。
 
 分帧层按 DDCP 物理层实现，协议语义留给 `third_party/ddcp` 子模块：
 
