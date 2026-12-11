@@ -1,6 +1,6 @@
 /**
  * @file    axk_power_ddcp.c
- * @brief   Power 板的 DDCP 能力映射（15 条：六路开关 + 六路电流 + mask/FLG/外部 ADC）
+ * @brief   Power 板的 DDCP 能力映射（8 条：六路开关 + 复用读 + 掩码）
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
  * @note    电流只读状态任务的遥测快照，不在这里驱动 ADC（避免与采样任务抢 ADC1）；
@@ -17,7 +17,7 @@
 #include "axk_power_current.h"
 
 /** @brief 能力表项数 */
-#define AXK_DDCP_CAP_CNT    15U
+#define AXK_DDCP_CAP_CNT    8U      /* 协议层上限 AXK_DDCP_TOOLS_MAX = 8，超过会被静默截断 */
 
 static axk_ddcp_plugin_t s_axk_ddcp_plugin;     /**< 插件实例 */
 
@@ -136,73 +136,32 @@ static int32_t axk_cap_ch6(int16_t in, int16_t *out)
 }
 
 /**
- * @brief 能力 1.7：读 CH1 电流
- * @param[out] *out mA
- * @return int32_t AXK_OK
+ * @brief 能力 1.7：复用读（电流 / 故障 / 外部 ADC）
+ *
+ * @param[in]  in       0~5 = 读 CH1~CH6 电流（mA）；6 = 读 U13 故障标志；7 = 读外部 ADC（mV）
+ * @param[out] *out     对应读数，不可为空
+ * @return     int32_t  AXK_OK / AXK_ERROR（索引越界）
+ * @note  一个能力复用一个入参，是因为协议层能力数上限为 8（AXK_DDCP_TOOLS_MAX）
  */
-static int32_t axk_cap_cur1(int16_t in, int16_t *out)
+static int32_t axk_cap_read(int16_t in, int16_t *out)
 {
-    (void)in;
-    return axk_ddcp_get_cur(0U, out);
+    if ((in >= 0) && (in < (int16_t)AXK_CURRENT_CH_NUM)) {
+        return axk_ddcp_get_cur((uint8_t)in, out);
+    }
+    if (in == 6) {
+        *out = (int16_t)axk_power_ch_get_fault();
+        return AXK_OK;
+    }
+    if (in == 7) {
+        *out = axk_ddcp_clamp_i16((int32_t)g_axk_telemetry.exp_input_mv);
+        return AXK_OK;
+    }
+
+    return AXK_ERROR;
 }
 
 /**
- * @brief 能力 1.8：读 CH2 电流
- * @param[out] *out mA
- * @return int32_t AXK_OK
- */
-static int32_t axk_cap_cur2(int16_t in, int16_t *out)
-{
-    (void)in;
-    return axk_ddcp_get_cur(1U, out);
-}
-
-/**
- * @brief 能力 1.9：读 CH3 电流
- * @param[out] *out mA
- * @return int32_t AXK_OK
- */
-static int32_t axk_cap_cur3(int16_t in, int16_t *out)
-{
-    (void)in;
-    return axk_ddcp_get_cur(2U, out);
-}
-
-/**
- * @brief 能力 1.10：读 CH4 电流
- * @param[out] *out mA
- * @return int32_t AXK_OK
- */
-static int32_t axk_cap_cur4(int16_t in, int16_t *out)
-{
-    (void)in;
-    return axk_ddcp_get_cur(3U, out);
-}
-
-/**
- * @brief 能力 1.11：读 CH5 电流
- * @param[out] *out mA
- * @return int32_t AXK_OK
- */
-static int32_t axk_cap_cur5(int16_t in, int16_t *out)
-{
-    (void)in;
-    return axk_ddcp_get_cur(4U, out);
-}
-
-/**
- * @brief 能力 1.12：读 CH6 电流
- * @param[out] *out mA
- * @return int32_t AXK_OK
- */
-static int32_t axk_cap_cur6(int16_t in, int16_t *out)
-{
-    (void)in;
-    return axk_ddcp_get_cur(5U, out);
-}
-
-/**
- * @brief 能力 1.13：一次设置六路掩码
+ * @brief 能力 1.8：一次设置六路掩码
  *
  * @param[in]  in       0~63（bit0=CH1）
  * @param[out] *out     操作后的掩码，不可为空
@@ -223,54 +182,19 @@ static int32_t axk_cap_mask(int16_t in, int16_t *out)
 }
 
 /**
- * @brief 能力 1.14：读 U13 故障标志
+ * @brief 能力表：plugin_id=1，cap_id 1..8（协议层上限 8 条）
  *
- * @param[out] *out 0 正常 / 1 故障
- * @return     int32_t AXK_OK
- */
-static int32_t axk_cap_flg(int16_t in, int16_t *out)
-{
-    (void)in;
-
-    *out = (int16_t)axk_power_ch_get_fault();
-
-    return AXK_OK;
-}
-
-/**
- * @brief 能力 1.15：读外部 ADC 还原电压
- *
- * @param[out] *out 电压 mV（超 int16 时饱和）
- * @return     int32_t AXK_OK
- */
-static int32_t axk_cap_exp(int16_t in, int16_t *out)
-{
-    (void)in;
-
-    *out = axk_ddcp_clamp_i16((int32_t)g_axk_telemetry.exp_input_mv);
-
-    return AXK_OK;
-}
-
-/**
- * @brief 能力表：plugin_id=1，cap_id 1..15
+ * @note  1.1~1.6 六路开关；1.7 复用读（0~5 电流、6 故障、7 外部 ADC）；1.8 掩码
  */
 static const axk_ddcp_plugin_cap_t s_axk_caps[AXK_DDCP_CAP_CNT] = {
-    { AXK_DDCP_PLUGIN_ID, 1U,  "ch1",  axk_cap_ch1  },
-    { AXK_DDCP_PLUGIN_ID, 2U,  "ch2",  axk_cap_ch2  },
-    { AXK_DDCP_PLUGIN_ID, 3U,  "ch3",  axk_cap_ch3  },
-    { AXK_DDCP_PLUGIN_ID, 4U,  "ch4",  axk_cap_ch4  },
-    { AXK_DDCP_PLUGIN_ID, 5U,  "ch5",  axk_cap_ch5  },
-    { AXK_DDCP_PLUGIN_ID, 6U,  "ch6",  axk_cap_ch6  },
-    { AXK_DDCP_PLUGIN_ID, 7U,  "cur1", axk_cap_cur1 },
-    { AXK_DDCP_PLUGIN_ID, 8U,  "cur2", axk_cap_cur2 },
-    { AXK_DDCP_PLUGIN_ID, 9U,  "cur3", axk_cap_cur3 },
-    { AXK_DDCP_PLUGIN_ID, 10U, "cur4", axk_cap_cur4 },
-    { AXK_DDCP_PLUGIN_ID, 11U, "cur5", axk_cap_cur5 },
-    { AXK_DDCP_PLUGIN_ID, 12U, "cur6", axk_cap_cur6 },
-    { AXK_DDCP_PLUGIN_ID, 13U, "mask", axk_cap_mask },
-    { AXK_DDCP_PLUGIN_ID, 14U, "flg",  axk_cap_flg  },
-    { AXK_DDCP_PLUGIN_ID, 15U, "exp",  axk_cap_exp  },
+    { AXK_DDCP_PLUGIN_ID, 1U, "ch1",  axk_cap_ch1  },
+    { AXK_DDCP_PLUGIN_ID, 2U, "ch2",  axk_cap_ch2  },
+    { AXK_DDCP_PLUGIN_ID, 3U, "ch3",  axk_cap_ch3  },
+    { AXK_DDCP_PLUGIN_ID, 4U, "ch4",  axk_cap_ch4  },
+    { AXK_DDCP_PLUGIN_ID, 5U, "ch5",  axk_cap_ch5  },
+    { AXK_DDCP_PLUGIN_ID, 6U, "ch6",  axk_cap_ch6  },
+    { AXK_DDCP_PLUGIN_ID, 7U, "read", axk_cap_read },
+    { AXK_DDCP_PLUGIN_ID, 8U, "mask", axk_cap_mask },
 };
 
 /**

@@ -37,6 +37,7 @@ PROTOCOL_VERSION = "2025-06-18"
 PLUGIN_ID = 1
 
 # cap_id -> (方法名, 测试入参)
+# 协议层能力上限 AXK_DDCP_TOOLS_MAX = 8，所以是"六路开关 + 一个复用读 + 掩码"
 CAPS = {
     1: ("ch1", 0),
     2: ("ch2", 0),
@@ -44,16 +45,12 @@ CAPS = {
     4: ("ch4", 0),
     5: ("ch5", 0),
     6: ("ch6", 0),
-    7: ("cur1", 0),
-    8: ("cur2", 0),
-    9: ("cur3", 0),
-    10: ("cur4", 0),
-    11: ("cur5", 0),
-    12: ("cur6", 0),
-    13: ("mask", 0),
-    14: ("flg", 0),
-    15: ("exp", 0),
+    7: ("read", 0),
+    8: ("mask", 0),
 }
+
+# read 的复用索引：0~5 通道电流、6 故障标志、7 外部 ADC
+READ_MUX = {0: "cur1", 1: "cur2", 2: "cur3", 3: "cur4", 4: "cur5", 5: "cur6", 6: "flg", 7: "exp"}
 
 
 class Client:
@@ -193,6 +190,11 @@ def main() -> int:
                 call_cap(cli, cap_id, name, 0)
             else:
                 call_cap(cli, cap_id, name, value)
+
+        # 5b) read 复用索引逐个走一遍
+        print("[4b] tools/call 1.7 read 复用索引")
+        for index, label in READ_MUX.items():
+            call_cap(cli, 7, f"read({label})", index)
 
         # 6) 负例：不存在的工具 → -32601
         print("[5] 负例 tools/call name=1.99")
