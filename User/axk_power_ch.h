@@ -51,6 +51,16 @@ int32_t axk_power_ch_set_mask(uint32_t mask);
 int32_t axk_power_ch_get(uint8_t idx);
 
 /**
+ * @brief 关断全部通道（幂等）
+ *
+ * @return int32_t 操作状态
+ *              - AXK_OK: 设置成功
+ *              - AXK_ERR_STATE: 未初始化
+ * @note  零漂校准前必须调用，保证采样值里没有负载电流
+ */
+int32_t axk_power_ch_all_off(void);
+
+/**
  * @brief 读取六路状态掩码
  *
  * @return uint32_t 位掩码，bit0~bit5 对应 CH1~CH6，1 为导通

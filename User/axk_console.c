@@ -1,9 +1,9 @@
 /**
  * @file    axk_console.c
- * @brief   台架调试命令台实现
+ * @brief   台架调试命令台实现（电源控制 + 电流读取的带外验证）
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
- * @note    命令：help / stat / ch <1-6> <0|1> / mask <0-63> / adc
+ * @note    命令：help / stat / ch <1-6> <0|1> / mask <0-63> / adc / cal
  */
 
 #include <stdio.h>
@@ -11,8 +11,8 @@
 
 #include "axk_console.h"
 #include "axk_ddcp_line.h"
-#include "axk_power_adc.h"
 #include "axk_power_ch.h"
+#include "axk_power_current.h"
 
 #if (AXK_CONSOLE_ENABLE != 0U)
 
@@ -96,7 +96,7 @@ static int32_t axk_console_parse_u32(const char *text, uint32_t *value)
  */
 static void axk_console_help(void)
 {
-    (void)axk_ddcp_line_write_line("OK help: stat | ch <1-6> <0|1> | mask <0-63> | adc");
+    (void)axk_ddcp_line_write_line("OK help: stat | ch <1-6> <0|1> | mask <0-63> | adc | cal");
 }
 
 /**
@@ -167,33 +167,57 @@ static void axk_console_set_mask(const char *mask_text)
 }
 
 /**
- * @brief 打印一次全部模拟量
+ * @brief 读取并打印六路电流与外部 ADC 电压
  *
  * @return void
+ * @note  电流单位为 mA（已扣零漂），外部 ADC 同时给出采样电压与还原输入电压
  */
-static void axk_console_adc(void)
+static void axk_console_read_current(void)
 {
-    axk_adc_sample_t sample;
-    uint8_t          idx;
+    axk_power_current_t cur;
 
-    if (axk_power_adc_sample(&sample) != AXK_OK) {
-        (void)axk_ddcp_line_write_line("ERR adc");
+    if (axk_power_current_read_all(&cur) != AXK_OK) {
+        (void)axk_ddcp_line_write_line("ERR current");
         return;
     }
 
-    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK adc ch1..ch6(mV)=%u,%u,%u,%u,%u,%u exp=%umV x2=%umV",
-                   (unsigned)sample.mv[0], (unsigned)sample.mv[1], (unsigned)sample.mv[2],
-                   (unsigned)sample.mv[3], (unsigned)sample.mv[4], (unsigned)sample.mv[5],
-                   (unsigned)sample.mv[AXK_BOARD_ADC_EXP_IDX],
-                   (unsigned)(sample.mv[AXK_BOARD_ADC_EXP_IDX] * AXK_BOARD_EXP_ADC_DIV));
+    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK adc mA=%d,%d,%d,%d,%d,%d exp=%umV in=%umV",
+                   (int)cur.ma[0], (int)cur.ma[1], (int)cur.ma[2],
+                   (int)cur.ma[3], (int)cur.ma[4], (int)cur.ma[5],
+                   (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv);
     (void)axk_ddcp_line_write_line(s_axk_out);
+}
 
-    for (idx = 0U; idx < AXK_BOARD_ADC_NUM; idx++) {
-        if (sample.raw[idx] > AXK_BOARD_ADC_FULL_SCALE) {
-            (void)axk_ddcp_line_write_line("ERR adc raw");
-            return;
+/**
+ * @brief 重新校准零漂（要求六路全关）
+ *
+ * @return void
+ */
+static void axk_console_calibrate(void)
+{
+    uint16_t offset = 0U;
+    int32_t  ret;
+    uint8_t  ch;
+
+    if (axk_power_ch_get_mask() != 0UL) {
+        (void)axk_ddcp_line_write_line("ERR need mask=0");
+        return;
+    }
+
+    ret = axk_power_current_calibrate();
+    if (ret != AXK_OK) {
+        (void)axk_ddcp_line_write_line("ERR cal");
+        return;
+    }
+
+    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK cal");
+    for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
+        if (axk_power_current_get_offset(ch, &offset) == AXK_OK) {
+            (void)snprintf(s_axk_out + strlen(s_axk_out), sizeof(s_axk_out) - strlen(s_axk_out),
+                           " %u", (unsigned)offset);
         }
     }
+    (void)axk_ddcp_line_write_line(s_axk_out);
 }
 
 /**
@@ -233,7 +257,9 @@ static void axk_console_on_line(const char *line, uint16_t len)
     } else if ((strcmp(tok[0], "mask") == 0) && (cnt == 2U)) {
         axk_console_set_mask(tok[1]);
     } else if (strcmp(tok[0], "adc") == 0) {
-        axk_console_adc();
+        axk_console_read_current();
+    } else if (strcmp(tok[0], "cal") == 0) {
+        axk_console_calibrate();
     } else {
         (void)axk_ddcp_line_write_line("ERR cmd");
     }

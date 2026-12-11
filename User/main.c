@@ -1,10 +1,9 @@
 /**
  * @file    main.c
- * @brief   AiPi-MagicV1 Power 板主程序：六路负载开关、模拟量采样、DDCP 总线分帧
+ * @brief   AiPi-MagicV1 Power 板主程序：电源控制、电流读取、DDCP 总线分帧
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
- * @note    日志口 USART1（PA9，115200）；插件总线 USART2（PA2/PA3，115200），
- *          总线分帧已就绪，DDCP 协议层待外部子模块接入
+ * @note    日志口 USART1（PA9）只输出，不接收；插件总线 USART2（PA2/PA3）115200
  */
 
 #include <stdio.h>
@@ -18,6 +17,7 @@
 #include "axk_ddcp_line.h"
 #include "axk_power_adc.h"
 #include "axk_power_ch.h"
+#include "axk_power_current.h"
 
 #define AXK_TASK_STATUS_PRIO    3U      /**< 状态任务优先级 */
 #define AXK_TASK_STATUS_STACK   256U    /**< 状态任务栈（字） */
@@ -27,33 +27,32 @@
 #define AXK_STATUS_PERIOD_MS    1000U   /**< 状态上报周期（ms） */
 
 /**
- * @brief 状态任务：每秒采样一次并打印到日志口
+ * @brief 状态任务：每秒读取一次六路电流与外部 ADC 并打印
  *
  * @param[in] *param    未使用
  * @return    void
- * @note  1 mV 采样电压 = 1 mA 负载电流（10 mΩ 分流 + INA180A3 增益 100）
+ * @note  电流已扣零漂，1 mV = 1 mA
  */
 static void axk_task_status(void *param)
 {
-    axk_adc_sample_t sample;
-    uint8_t          idx;
+    axk_power_current_t cur;
+    uint8_t             idx;
 
     (void)param;
 
     for (;;) {
-        if (axk_power_adc_sample(&sample) == AXK_OK) {
+        if (axk_power_current_read_all(&cur) == AXK_OK) {
             printf("[PWR] mask=0x%02X flg=%d drop=%u | ",
                    (unsigned)axk_power_ch_get_mask(),
                    (int)axk_power_ch_get_fault(),
                    (unsigned)axk_ddcp_line_drop_count());
-            for (idx = 0U; idx < AXK_BOARD_CH_NUM; idx++) {
-                printf("CH%u=%4umA ", (unsigned)(idx + 1U), (unsigned)sample.mv[idx]);
+            for (idx = 0U; idx < AXK_CURRENT_CH_NUM; idx++) {
+                printf("CH%u=%5dmA ", (unsigned)(idx + 1U), (int)cur.ma[idx]);
             }
-            printf("| EXP=%4umV x2=%5umV\r\n",
-                   (unsigned)sample.mv[AXK_BOARD_ADC_EXP_IDX],
-                   (unsigned)(sample.mv[AXK_BOARD_ADC_EXP_IDX] * AXK_BOARD_EXP_ADC_DIV));
+            printf("| EXP=%4umV in=%5umV\r\n",
+                   (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv);
         } else {
-            printf("[PWR] adc sample failed\r\n");
+            printf("[PWR] current read failed\r\n");
         }
 
         vTaskDelay(pdMS_TO_TICKS(AXK_STATUS_PERIOD_MS));
@@ -78,25 +77,36 @@ static void axk_task_bus(void *param)
 }
 
 /**
- * @brief 打印启动信息
+ * @brief 打印启动信息与零漂校准结果
  *
  * @return void
  */
 static void axk_print_banner(void)
 {
+    uint16_t offset = 0U;
+    uint8_t  ch;
+
     printf("\r\n=== AiPi-MagicV1 Power ===\r\n");
     printf("SYSCLK : %u Hz\r\n", (unsigned)SystemCoreClock);
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());
     printf("Kernel : FreeRTOS %s\r\n", tskKERNEL_VERSION_NUMBER);
-    printf("Bus    : USART2 115200 (DDCP framing), Log: USART1 115200\r\n");
+    printf("Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)\r\n");
     printf("Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)\r\n");
+
+    printf("Offset :");
+    for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
+        if (axk_power_current_get_offset(ch, &offset) == AXK_OK) {
+            printf(" CH%u=%umV", (unsigned)(ch + 1U), (unsigned)offset);
+        }
+    }
+    printf("\r\n");
 }
 
 /**
  * @brief 主入口
  *
  * @return int 不会返回
- * @note  启动顺序：时钟 → 日志 → 板级外设 → 任务 → 调度器
+ * @note  启动顺序：时钟 → 日志 → 开关全关 → ADC → 零漂校准 → 总线 → 任务
  */
 int main(void)
 {
@@ -105,13 +115,16 @@ int main(void)
     Delay_Init();
     USART_Printf_Init(115200);
 
-    axk_print_banner();
-
     if (axk_power_ch_init() != AXK_OK) {
         printf("[BOOT] power ch init failed\r\n");
     }
     if (axk_power_adc_init() != AXK_OK) {
         printf("[BOOT] adc init failed\r\n");
+    }
+    /* 校准必须在六路全关时进行：显式再关一次，避免后续改动漏掉 */
+    (void)axk_power_ch_all_off();
+    if (axk_power_current_init() != AXK_OK) {
+        printf("[BOOT] current calib failed\r\n");
     }
     if (axk_ddcp_line_init() != AXK_OK) {
         printf("[BOOT] bus init failed\r\n");
@@ -119,6 +132,8 @@ int main(void)
     if (axk_console_init() != AXK_OK) {
         printf("[BOOT] console init failed\r\n");
     }
+
+    axk_print_banner();
 
     if (xTaskCreate(axk_task_status, "pwr_status", AXK_TASK_STATUS_STACK, NULL,
                     AXK_TASK_STATUS_PRIO, NULL) != pdPASS) {

@@ -125,6 +125,19 @@ int32_t axk_power_ch_set_mask(uint32_t mask)
 }
 
 /**
+ * @brief 关断全部通道（幂等）
+ *
+ * @return int32_t 操作状态
+ *              - AXK_OK: 设置成功
+ *              - AXK_ERR_STATE: 未初始化
+ * @note  零漂校准前必须调用，保证采样值里没有负载电流
+ */
+int32_t axk_power_ch_all_off(void)
+{
+    return axk_power_ch_set_mask(0UL);
+}
+
+/**
  * @brief 读取单路状态
  *
  * @param[in]  idx      通道下标，0~5 对应 CH1~CH6

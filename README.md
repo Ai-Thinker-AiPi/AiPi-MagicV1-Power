@@ -94,10 +94,11 @@ CMakeLists.txt       构建入口（工具链指向 tools/toolchain 子模块）
 User/                应用层
   main.c               初始化顺序、FreeRTOS 任务
   axk_board.h          板级引脚/常量/返回码
-  axk_power_ch.c       六路负载开关（幂等 set/get）
-  axk_power_adc.c      ADC1 采样：6 路电流 + 外部 ADC（门控）
+  axk_power_ch.c       电源开关驱动：六路 EN（幂等）、故障回读
+  axk_power_current.c  电流读取驱动：零漂校准、4 次平均、mV→mA、外部 ADC 还原
+  axk_power_adc.c      ADC 硬件驱动：通道选择、单次/平均转换、mV 折算
   axk_ddcp_line.c      USART2 按行分帧（DDCP 物理层，512 B / 5 ms 半行）
-  axk_console.c        台架 ASCII 命令台（DDCP 接入后关闭）
+  axk_console.c        台架 ASCII 命令台 help/stat/ch/mask/adc/cal（DDCP 接入后关闭）
   FreeRTOSConfig.h     内核配置（堆 5 KB，tick 500 Hz）
 Core/                core_riscv.c/h（CSR 访问、中断使能）
 Peripheral/          CH32V20x 标准外设库（inc/ + src/）
@@ -118,11 +119,11 @@ docs/                硬件与固件文档
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | 六路负载开关 | ✅ | 幂等 `set/get/set_mask`，上电默认全关 |
-| 电流采样 | ✅ | INA180A3 + 10 mΩ → 1 mV = 1 mA，8 路含外部 ADC |
+| 电流读取 | ✅ | 零漂校准 + 4 次平均，INA180A3 + 10 mΩ → 1 mV = 1 mA，单路/全量两种接口 |
 | 外部 ADC | ✅ | PB0 门控 + 2 ms 建立 + 自动关断，实际电压 ×2 |
 | 故障回读 | ✅ | U13 `FLG` 低有效已反相，状态行每秒上报 |
 | 插件总线分帧 | ✅ | USART2 115200，`\n` 成行，≤512 B，~6 ms 半行丢弃 |
-| 台架命令台 | ✅ | `help / stat / ch / mask / adc`，ASCII（仅台架） |
+| 台架命令台 | ✅ | `help / stat / ch / mask / adc / cal`，ASCII（仅台架） |
 | DDCP 协议层 | ⬜ | 子模块 `third_party/ddcp` 待填充，接缝 `axk_ddcp_line_set_handler()` |
 
 日志口每秒一行状态、台架命令清单、DDCP 接缝与已知限制见 **[docs/firmware.md](docs/firmware.md)**。

@@ -56,7 +56,7 @@ typedef enum {
 #define AXK_BOARD_EN3_PORT          GPIOB
 #define AXK_BOARD_EN3_PIN           GPIO_Pin_3      /* CH3，PB3 */
 #define AXK_BOARD_EN4_PORT          GPIOA
-#define AXK_BOARD_EN4_PIN           GPIO_Pin_10     /* CH4，PA10（与 PA11 共用焊盘） */
+#define AXK_BOARD_EN4_PIN           GPIO_Pin_10     /* CH4，PA10（与 PA11 共用焊盘；该脚也是 USART1_RX，本设计不用） */
 #define AXK_BOARD_EN5_PORT          GPIOA
 #define AXK_BOARD_EN5_PIN           GPIO_Pin_15     /* CH5，PA15 */
 #define AXK_BOARD_EN6_PORT          GPIOA

@@ -76,6 +76,7 @@ set(SRC_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/User/main.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_ch.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_adc.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_current.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_ddcp_line.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_console.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/ch32v20x_it.c"

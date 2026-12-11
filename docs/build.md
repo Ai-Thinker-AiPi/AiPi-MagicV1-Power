@@ -70,8 +70,8 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 ## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 19304 B / 32768 B  (59%)       .text 19148 + .data 156
-RAM:  .data 156 + .bss 7332 + .stack 2048 = 9536 B / 10240 B (93%)
+FLASH 20176 B / 32768 B  (62%)       .text 20020 + .data 156
+RAM:  .data 156 + .bss 7348 + .stack 2048 = 9552 B / 10240 B (93%)
 ```
 
 - 栈 2 KB 由链接脚本固定在 RAM 顶部（`__stack_size = 2048`），FreeRTOS 中断栈复用同一段；

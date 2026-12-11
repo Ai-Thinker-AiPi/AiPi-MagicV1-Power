@@ -1,12 +1,9 @@
 /**
  * @file    axk_power_adc.c
- * @brief   模拟量采样实现（ADC1 单次软件触发）
+ * @brief   ADC 硬件驱动实现（ADC1 单次软件触发 + 算术平均）
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
  */
-
-#include "FreeRTOS.h"
-#include "task.h"
 
 #include "axk_power_adc.h"
 
@@ -14,13 +11,13 @@
  * @brief 模拟量通道描述
  */
 typedef struct {
-    uint8_t adc_channel;    /**< ADC 通道号 */
-    GPIO_TypeDef *port;     /**< 引脚端口 */
-    uint16_t pin;           /**< 引脚 */
+    uint8_t       adc_channel;  /**< ADC 通道号 */
+    GPIO_TypeDef *port;         /**< 引脚端口 */
+    uint16_t      pin;          /**< 引脚 */
 } axk_adc_ch_t;
 
 /**
- * @note 顺序必须与 axk_adc_sample_t 的下标一致：
+ * @note 顺序必须与业务层下标一致：
  *       0~5 = CH1~CH6 电流（PA0 / PB1 / PA7 / PA6 / PA5 / PA4），6 = 外部 ADC（PA1）
  */
 static const axk_adc_ch_t s_axk_adc_ch[AXK_BOARD_ADC_NUM] = {
@@ -36,20 +33,20 @@ static const axk_adc_ch_t s_axk_adc_ch[AXK_BOARD_ADC_NUM] = {
 static uint8_t s_axk_adc_inited;    /**< 初始化标志 */
 
 /**
- * @brief 单通道转换一次（阻塞轮询）
+ * @brief 选通道并转换一次（内部使用，已保证入参有效）
  *
- * @param[in]  channel  ADC 通道号
- * @param[out] *raw     12 位原始值，不可为空
- * @return     int32_t  操作状态
+ * @param[in]  adc_channel  ADC 通道号
+ * @param[out] *raw         12 位原始值，不可为空
+ * @return     int32_t      操作状态
  *              - AXK_OK: 转换完成
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
  * @note  采样时间取 239.5 周期，兼顾 INA180 输出的低阻抗与分压网络的高阻抗
  */
-static int32_t axk_adc_convert_once(uint8_t channel, uint16_t *raw)
+static int32_t axk_adc_convert_raw(uint8_t adc_channel, uint16_t *raw)
 {
     uint32_t guard = 200000U;
 
-    ADC_RegularChannelConfig(ADC1, channel, 1, ADC_SampleTime_239Cycles5);
+    ADC_RegularChannelConfig(ADC1, adc_channel, 1, ADC_SampleTime_239Cycles5);
     ADC_ClearFlag(ADC1, ADC_FLAG_EOC);
     ADC_SoftwareStartConvCmd(ADC1, ENABLE);
 
@@ -70,7 +67,8 @@ static int32_t axk_adc_convert_once(uint8_t channel, uint16_t *raw)
  * @return int32_t 操作状态
  *              - AXK_OK: 初始化成功
  *              - AXK_ERR_TIMEOUT: 自校准超时
- * @note  ADC 时钟取 PCLK2/8（96 MHz 主频下为 12 MHz），单次软件触发、非扫描模式
+ * @note  ADC 时钟取 PCLK2/8（96 MHz 主频下为 12 MHz），单次软件触发、非扫描模式；
+ *        外部 ADC 门控（PB0）初始化为关断
  */
 int32_t axk_power_adc_init(void)
 {
@@ -84,7 +82,7 @@ int32_t axk_power_adc_init(void)
     /* ADC 时钟不得超过 14 MHz：96 MHz / 8 = 12 MHz */
     RCC_ADCCLKConfig(RCC_PCLK2_Div8);
 
-    /* 模拟输入脚（浮空无上下拉由 AIN 模式保证） */
+    /* 模拟输入脚 */
     cfg.GPIO_Speed = GPIO_Speed_50MHz;
     cfg.GPIO_Mode  = GPIO_Mode_AIN;
     for (idx = 0U; idx < AXK_BOARD_ADC_NUM; idx++) {
@@ -134,6 +132,80 @@ int32_t axk_power_adc_init(void)
 }
 
 /**
+ * @brief 单次转换一路模拟量
+ *
+ * @param[in]  idx      模拟量下标：0~5 = CH1~CH6 电流，6 = 外部 ADC
+ * @param[out] *raw     12 位原始值，不可为空
+ * @return     int32_t  操作状态
+ *              - AXK_OK: 转换完成
+ *              - AXK_ERR_PARAM: 指针为空
+ *              - AXK_ERR_RANGE: 下标越界
+ *              - AXK_ERR_STATE: 未初始化
+ *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
+ */
+int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw)
+{
+    if (raw == NULL) {
+        return AXK_ERR_PARAM;
+    }
+    if (idx >= AXK_BOARD_ADC_NUM) {
+        return AXK_ERR_RANGE;
+    }
+    if (s_axk_adc_inited == 0U) {
+        return AXK_ERR_STATE;
+    }
+
+    return axk_adc_convert_raw(s_axk_adc_ch[idx].adc_channel, raw);
+}
+
+/**
+ * @brief 平均转换一路模拟量
+ *
+ * @param[in]  idx      模拟量下标：0~5 = CH1~CH6 电流，6 = 外部 ADC
+ * @param[in]  cnt      采样次数，1~AXK_ADC_AVG_MAX
+ * @param[out] *raw     平均后的 12 位原始值，不可为空
+ * @return     int32_t  操作状态
+ *              - AXK_OK: 转换完成
+ *              - AXK_ERR_PARAM: 指针为空
+ *              - AXK_ERR_RANGE: 下标或次数越界
+ *              - AXK_ERR_STATE: 未初始化
+ *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
+ * @note  算术平均，不做中值滤波；调用方按需要决定次数
+ */
+int32_t axk_power_adc_read_avg(uint8_t idx, uint8_t cnt, uint16_t *raw)
+{
+    uint32_t sum = 0UL;
+    uint16_t value = 0U;
+    int32_t  ret;
+    uint8_t  loop;
+
+    if (raw == NULL) {
+        return AXK_ERR_PARAM;
+    }
+    if (idx >= AXK_BOARD_ADC_NUM) {
+        return AXK_ERR_RANGE;
+    }
+    if ((cnt == 0U) || (cnt > AXK_ADC_AVG_MAX)) {
+        return AXK_ERR_RANGE;
+    }
+    if (s_axk_adc_inited == 0U) {
+        return AXK_ERR_STATE;
+    }
+
+    for (loop = 0U; loop < cnt; loop++) {
+        ret = axk_adc_convert_raw(s_axk_adc_ch[idx].adc_channel, &value);
+        if (ret != AXK_OK) {
+            return ret;
+        }
+        sum += (uint32_t)value;
+    }
+
+    *raw = (uint16_t)(sum / (uint32_t)cnt);
+
+    return AXK_OK;
+}
+
+/**
  * @brief 控制外部 ADC 门控（PB0）
  *
  * @param[in]  on       1: 接通分压电路，0: 断开
@@ -158,51 +230,6 @@ int32_t axk_power_adc_exp_gate(uint8_t on)
     }
 
     return AXK_OK;
-}
-
-/**
- * @brief 采样全部模拟量（阻塞，约 3 ms）
- *
- * @param[out] *out     采样结果，不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 采样成功
- *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_STATE: 未初始化
- *              - AXK_ERR_TIMEOUT: 某一路转换超时
- * @note  外部 ADC 需要打开门控（PB0）并等待建立时间，采样完成后自动关断门控；
- *        内部使用 vTaskDelay 等待建立时间，只允许在任务上下文调用
- */
-int32_t axk_power_adc_sample(axk_adc_sample_t *out)
-{
-    int32_t ret;
-    uint8_t idx;
-
-    if (out == NULL) {
-        return AXK_ERR_PARAM;
-    }
-    if (s_axk_adc_inited == 0U) {
-        return AXK_ERR_STATE;
-    }
-
-    for (idx = 0U; idx < AXK_BOARD_ADC_EXP_IDX; idx++) {
-        ret = axk_adc_convert_once(s_axk_adc_ch[idx].adc_channel, &out->raw[idx]);
-        if (ret != AXK_OK) {
-            return ret;
-        }
-        out->mv[idx] = axk_power_adc_to_mv(out->raw[idx]);
-    }
-
-    /* 外部 ADC：接通分压网络，等建立后采样，再关断以降低常态功耗 */
-    (void)axk_power_adc_exp_gate(1U);
-    vTaskDelay(pdMS_TO_TICKS(AXK_BOARD_EXP_SETTLE_MS));
-
-    idx = AXK_BOARD_ADC_EXP_IDX;
-    ret = axk_adc_convert_once(s_axk_adc_ch[idx].adc_channel, &out->raw[idx]);
-    out->mv[idx] = axk_power_adc_to_mv(out->raw[idx]);
-
-    (void)axk_power_adc_exp_gate(0U);
-
-    return ret;
 }
 
 /**

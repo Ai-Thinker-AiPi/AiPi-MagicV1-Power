@@ -1,94 +1,131 @@
-# 固件功能与台架调试
+# 固件驱动与台架调试
 
 > 适用：AiPi-MagicV1 Power 板（CH32V203G6U6）｜ 2026-12-11
-> 日志口：USART1 / PA9 / 115200（单向输出）；插件总线：USART2 / PA2-PA3 / 115200
+> 日志口 USART1 / PA9 / 115200（**只输出，不接收**）；插件总线 USART2 / PA2-PA3 / 115200
 
-## 1. 已实现（板级）
+## 1. 驱动分层
 
-| 模块 | 文件 | 职责 |
-|---|---|---|
-| 板级定义 | `User/axk_board.h` | 引脚映射、通道/模拟量数量、返回码、换算常量 |
-| 负载开关 | `User/axk_power_ch.c` | 六路 EN 推挽输出，`set/get/set_mask` 全部幂等；U13 `FLG` 故障回读 |
-| 模拟量采样 | `User/axk_power_adc.c` | ADC1 单次软件触发，6 路电流 + 1 路外部 ADC（门控 + 建立时间 + 自动关断） |
-| 总线分帧 | `User/axk_ddcp_line.c` | USART2 接收中断组行，`\n` 成行，512 B 上限，约 6 ms 半行超时，双缓冲指针交换 |
-| 台架命令台 | `User/axk_console.c` | 挂在分帧层上的 ASCII 命令，带外验证通道与采样（`AXK_CONSOLE_ENABLE`） |
-| 主程序 | `User/main.c` | 初始化顺序、两个 FreeRTOS 任务、启动横幅 |
+```
+应用（main / 后续 DDCP 协议层）
+        │
+        ├── axk_power_ch      电源开关控制：六路 EN、状态掩码、故障回读
+        ├── axk_power_current 电流读取：零漂校准、平均、mV→mA、外部 ADC 还原
+        │           │
+        │           └── axk_power_adc   ADC 硬件层：通道选择、单次/平均转换、mV 折算
+        │
+        └── axk_ddcp_line     插件总线分帧（协议语义留给 third_party/ddcp）
+```
 
-换算约定：
+- `axk_power_adc`：只关心"把引脚电压变成数字"，不认业务含义；
+- `axk_power_current`：把数字变成物理量（mA / mV），负责零漂与平均；
+- `axk_power_ch`：执行机构，只做开/关与状态，幂等。
 
-- 六路电流：分流 10 mΩ × INA180A3 增益 100 = **1 V/A**，故 `1 mV 采样电压 = 1 mA 负载电流`，固件直接用 mV 当 mA；
-- 外部 ADC：R40/R41 各 10 kΩ 1:1 分压，**实际输入 = 采样值 × 2**。
+## 2. 电源开关驱动（`axk_power_ch`）
 
-## 2. 任务与周期
+| 接口 | 说明 |
+|---|---|
+| `axk_power_ch_init()` | 六路 EN 配推挽输出、先置低再切输出（防上电毛刺），FLG 配浮空输入 |
+| `axk_power_ch_set(idx, on)` | 单路设置，下标 0~5 = CH1~CH6，**幂等** |
+| `axk_power_ch_set_mask(mask)` | 批量设置，bit0~bit5 对应 CH1~CH6 |
+| `axk_power_ch_all_off()` | 全部关断（校准前调用） |
+| `axk_power_ch_get(idx)` / `get_mask()` | 读状态（读缓存，不读引脚） |
+| `axk_power_ch_get_fault()` | U13 AP22814 `FLG` 回读，低有效已反相：1 = 过流/过温 |
+
+引脚：CH1 PB7、CH2 PB4、CH3 PB3、CH4 PA10、CH5 PA15、CH6 PA12（高有效，板上有 10 kΩ 下拉）。
+`PB5`（`BAT_VCC_EN`）由 VBUS 分压自使能，固件保持浮空、不驱动。
+
+## 3. 电流读取驱动（`axk_power_current`）
+
+| 接口 | 说明 |
+|---|---|
+| `axk_power_current_init()` | 校准零漂（要求六路全关）；`main` 里在 `ch_init` 之后、开通道之前调用 |
+| `axk_power_current_calibrate()` | 重新校准；有通道导通时返回 `AXK_ERR_STATE` |
+| `axk_power_current_read_all(&cur)` | 一次读全 6 路电流 + 外部 ADC（约 4 ms） |
+| `axk_power_current_read_ch(ch, &ma)` | 单路电流 |
+| `axk_power_current_get_offset(ch, &mv)` | 读该路零漂 |
+
+换算与精度：
+
+- 分流 10 mΩ × INA180A3 增益 100 = **1 V/A** → `1 mV 采样电压 = 1 mA 负载电流`；
+- 零漂在通道全关时用 8 次算术平均逐路测出（典型几 mV），读取时扣除，负数归零；
+- 常规读取每路 4 次算术平均（4 × ~21 µs ≈ 84 µs/路）；
+- 外部 ADC：R40/R41 1:1 分压，采样后 ×2 还原，结果饱和到 65535 mV。
+
+## 4. 任务与周期
 
 | 任务 | 优先级 | 栈（字） | 周期 | 行为 |
 |---|---|---|---|---|
 | `pwr_bus` | 4 | 192 | 2 ms | 轮询分帧层，交付整行给已注册处理器 |
-| `pwr_status` | 3 | 256 | 1 s | 采样 8 路模拟量并打印状态行到日志口 |
+| `pwr_status` | 3 | 256 | 1 s | `axk_power_current_read_all()` 后打印状态行 |
 | idle / timer | — | 各 256 | — | FreeRTOS 内核任务 |
 
-分帧层的 5 ms 半行超时用 3 次轮询（≈6 ms）实现，与 DDCP 规范「字节间隔超过 5 ms 丢弃半行」等价但略保守。
-
-## 3. 台架命令（USART2，115200，一行一条）
+## 5. 台架命令（USART2，115200，一行一条）
 
 | 命令 | 说明 | 应答 |
 |---|---|---|
-| `help` | 命令清单 | `OK help: ...` |
-| `stat` | 通道掩码 + 故障标志 + 丢行计数 | `OK stat mask=0xNN flg=0 drop=0` |
+| `help` | 命令清单 | `OK help: stat \| ch \| mask \| adc \| cal` |
+| `stat` | 通道掩码 + 故障 + 丢行计数 | `OK stat mask=0xNN flg=0 drop=0` |
 | `ch <1-6> <0\|1>` | 设置单路通道 | `OK ch1=1 mask=0x01` |
 | `mask <0-63>` | 批量设置（bit0=CH1） | `OK mask=0x03` |
-| `adc` | 采样一次全部模拟量 | `OK adc ch1..ch6(mV)=...,exp=...mV x2=...mV` |
+| `adc` | 读六路电流 + 外部 ADC | `OK adc mA=120,0,0,0,0,0 exp=3mV in=6mV` |
+| `cal` | 重新校准零漂（需 `mask 0`） | `OK cal 4 3 5 4 3 4`（六路 mV） |
 
-示例（USB 转串口接 U36 的 3/5 脚，115200 8N1）：
+示例：
 
 ```
+mask 0
+OK mask=0x00
+cal
+OK cal 4 3 5 4 3 4
 ch 1 1
 OK ch1=1 mask=0x01
 adc
-OK adc ch1..ch6(mV)=102,0,0,0,0,0 exp=3mV x2=6mV
+OK adc mA=118,0,0,0,0,0 exp=3mV in=6mV
 ```
 
 > ⚠️ 命令台输出是 **ASCII**，与 DDCP「插件总线只许出现 JSON」的强制约束冲突。
-> 它只用于台架验证：DDCP 协议层接入时必须把 `AXK_CONSOLE_ENABLE` 置 0（`User/axk_console.h`）。
+> 仅台架用：协议层接入时把 `AXK_CONSOLE_ENABLE` 置 0（`User/axk_console.h`）。
 
-## 4. 日志口状态行（USART1，1 s 一次）
+## 6. 日志口输出（USART1，1 s 一次）
 
 ```
-[PWR] mask=0x01 flg=0 drop=0 | CH1= 102mA CH2=   0mA CH3=   0mA CH4=   0mA CH5=   0mA CH6=   0mA | EXP=   3mV x2=    6mV
+=== AiPi-MagicV1 Power ===
+SYSCLK : 96000000 Hz
+CHIPID : 20320518
+Kernel : FreeRTOS V10.4.6
+Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)
+Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)
+Offset : CH1=4mV CH2=3mV CH3=5mV CH4=4mV CH5=3mV CH6=4mV
+[PWR] mask=0x01 flg=0 drop=0 | CH1=  118mA CH2=    0mA CH3=    0mA CH4=    0mA CH5=    0mA CH6=    0mA | EXP=   3mV in=    6mV
 ```
 
-字段：`mask` 通道掩码、`flg` U13 故障（低有效已反相）、`drop` 分帧层丢行计数、`CHn` 各路电流（mV 即 mA）、`EXP` 外部 ADC 电压。
+## 7. DDCP 接缝
 
-## 5. DDCP 接缝
-
-分帧层已经按 DDCP 物理层要求实现，协议语义留给 `third_party/ddcp` 子模块：
+分帧层按 DDCP 物理层实现，协议语义留给 `third_party/ddcp` 子模块：
 
 ```c
-/* 协议层到位后，用自己的整行处理器替换命令台 */
-axk_ddcp_line_set_handler(axk_ddcp_协议的入口);
+axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0 */
 ```
 
-协议层需要满足（详见 AiPi-OS `docs/ddcp-plugin-guide.md`）：
+本板是 **MCP server（插件端）**，需实现 `initialize` / `notifications/initialized` /
+`tools/list` / `tools/call` / `ping`；工具名 `"<plugin_id>.<cap_id>"`、`description` ≤ 23 字节、
+不发 `inputSchema`、紧凑 result、100 ms 内应答、超时会重发一次 → 动作必须幂等（`axk_power_ch_set`
+与 `axk_power_current_*` 都是只读或幂等）。
 
-- 角色：本板是 **MCP server（插件端）**，设备是 client；
-- 必须实现 `initialize` / `notifications/initialized` / `tools/list` / `tools/call` / `ping`；
-- 工具名 `"<plugin_id>.<cap_id>"`，`description` ≤ 23 字节，**不要**发 `inputSchema`；
-- 应答紧凑形态 `{"result":{"value":N}}`，`id` 原样回显，100 ms 内应答，超时会被重发一次 → **动作必须幂等**（本板 `axk_power_ch_set` 已满足）；
-- 总线上不得出现日志/二进制，日志一律走 USART1。
-
-## 6. 已知限制
+## 8. 已知限制
 
 | # | 项 | 说明 |
 |---|---|---|
-| ① | 调试口单向 | `PA10` 在本板是 CH4 使能，同时是 USART1_RX，冲突；日志口只能输出，不能接收命令。台架命令因此走 USART2 |
-| ② | 采样无滤波 | 每秒一次瞬时值，未做滑动平均/校准；过流判定若需要快速响应，应改为定时采样 + 阈值中断 |
-| ③ | 无过流保护动作 | `FLG` 只做回读上报，硬件 AP22814 自带限流；六路 SY6280 是否需要在固件侧做超流关断待定 |
-| ④ | SWD 未引出 | 原理图只有网络标号（见 [gpio-allocation.md §六-④](gpio-allocation.md)），首版烧录需接触测试盘 |
-| ⑤ | `PB5` 未驱动 | `BAT_VCC_EN` 由 VBUS 分压自使能，固件保持浮空输入；要软件关断需改成推挽输出并注意 4.5 V 电平域 |
+| ① | 调试口单向 | `PA10` 是 CH4 使能，同时是 USART1_RX；日志口只发不收，台架命令走 USART2 |
+| ② | 采样无滤波 | 4 次算术平均，无中值/滑动窗口；电流阶跃时单次读数会有跳变 |
+| ③ | 无过流保护动作 | `FLG` 只上报，六路 SY6280 无硬件限流；固件侧超流关断待定（1 s 采样也来不及） |
+| ④ | 零漂随温度漂移 | 上电校准一次；温漂大时应定期 `cal`（需停负载） |
+| ⑤ | SWD 未引出 | 原理图只有网络标号（见 [gpio-allocation.md §六-④](gpio-allocation.md)） |
+| ⑥ | `PB5` 未驱动 | 由 VBUS 分压自使能，软件关断需改推挽输出并注意 4.5 V 电平域 |
 
-## 7. 待办
+## 9. 待办
 
-1. 接入 DDCP 协议层（子模块 `third_party/ddcp`），按通道/采样定义工具表；
-2. 工具编号与 AiPi-OS 能力表对齐（`plugin_id.cap_id`）；
-3. 采样策略升级（定时采样 + 事件上报 `notifications/event`，≤10 Hz）；
+1. 接入 DDCP 协议层，按通道/电流/外部 ADC 定义工具表与 `plugin_id.cap_id`；
+2. 若需要过流保护：改成 10~50 ms 周期采样 + 阈值去抖，触发后关通道并上报事件（≤10 Hz）；
+3. 采样与 `FLG` 做滑动平均/去抖；
 4. 台架命令台在协议层接入后关闭。
