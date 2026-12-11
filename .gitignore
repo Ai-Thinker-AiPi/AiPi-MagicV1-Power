@@ -1,0 +1,26 @@
+# Build outputs
+build/
+Debug/
+Release/
+obj/
+out/
+*.o
+*.d
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+*.su
+
+# IDE / toolchain project files
+.mrs/
+.vscode/
+.idea/
+*.workspace
+*.uvguix.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
