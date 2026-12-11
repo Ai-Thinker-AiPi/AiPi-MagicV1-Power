@@ -70,14 +70,17 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 ## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 17968 B / 32768 B  (55%)       .text 17812 + .data 156
-RAM:  .data 156 + .bss 6732 + .stack 1536 = 8424 B / 10240 B (82%)
+FLASH 18724 B / 32768 B  (57%)       .text 18568 + .data 156
+RAM:  .data 156 + .bss 7252 + .stack 1536 = 8944 B / 10240 B (87%)
 ```
 
 - 栈 2 KB 由链接脚本固定在 RAM 顶部（`__stack_size = 2048`），FreeRTOS 中断栈复用同一段；
-- 堆 **4608 B** 在 `.bss` 里（`ucHeap`）：idle（256 字）+ `pwr_status`（384 字）+ `pwr_bus`（256 字）
-  + TCB，实测占用 3984 B，空闲 624 B（`xFreeBytesRemaining`，最小值同值 → 不再分配）；
-  `configUSE_TIMERS=0`（不用软件定时器，省 1 KB 堆和 timer 任务）；
+- 堆 **5120 B** 在 `.bss` 里（`ucHeap`）：idle（256 字）+ `pwr_status`（384 字）+ `pwr_bus`（256 字）
+  + TCB，实测空闲 1120 B；`configUSE_TIMERS=0`（不用软件定时器，省 1 KB 堆和 timer 任务）；
+- 已开 `configCHECK_FOR_STACK_OVERFLOW=2` + `vApplicationStackOverflowHook`（打印任务名后复位）、
+  `configUSE_MALLOC_FAILED_HOOK`、`INCLUDE_uxTaskGetStackHighWaterMark`；状态任务每 30 s 打一行
+  `[STK] status=<空闲字> bus=<空闲字> heap=<字节>`，实测 status 余 222/384 字、bus 余 214/256 字；
+- **IWDG 2 s 兜底**（LSI 40 kHz / 64 × 1250），状态任务每秒喂狗：任务饿死或外设挂死会自动复位；
 - 分帧层双缓冲 2 × 513 B 常驻 `.bss`，是静态 RAM 的第二大块；
 - **链接器会做区间重叠检查**：`.bss` 长到顶到 `.stack` 会直接报
   `section .stack VMA [...] overlaps section .bss VMA [...]`，不会静默越界（实测踩过一次）。

@@ -51,7 +51,10 @@ int32_t axk_power_current_calibrate(void)
     int32_t  ret;
     uint8_t  ch;
 
-    /* 有通道导通时不能校准：此时采样值含负载电流 */
+    /* 校准前显式全关，同时借 all_off 的返回值确认 ch 模块已初始化 */
+    if (axk_power_ch_all_off() != AXK_OK) {
+        return AXK_ERR_STATE;
+    }
     if (axk_power_ch_get_mask() != 0UL) {
         return AXK_ERR_STATE;
     }

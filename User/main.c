@@ -19,6 +19,7 @@
 #include "axk_power_adc.h"
 #include "axk_power_ch.h"
 #include "axk_power_current.h"
+#include "ch32v20x_iwdg.h"
 
 #define AXK_TASK_STATUS_PRIO    3U      /**< 状态任务优先级 */
 #define AXK_TASK_STATUS_STACK   384U    /**< 状态任务栈（字） */
@@ -29,6 +30,8 @@
 
 axk_power_current_t g_axk_telemetry;      /**< 最近一次采样（供 SWD 观察） */
 volatile uint32_t   g_axk_telemetry_cnt;  /**< 采样计数，SWD 观察心跳用 */
+static TaskHandle_t s_axk_bus_task;            /**< 总线任务句柄（查栈水位用） */
+static uint32_t     s_axk_status_cnt;            /**< 状态任务循环计数（每 30 s 打水位） */
 
 /**
  * @brief 状态任务：每秒读取一次六路电流与外部 ADC 并打印
@@ -61,6 +64,14 @@ static void axk_task_status(void *param)
             printf("[PWR] current read failed\r\n");
         }
 
+        IWDG_ReloadCounter();               /* 心跳：状态任务活着就不复位 */
+        s_axk_status_cnt++;
+        if ((s_axk_status_cnt % 30U) == 0U) {
+            printf("[STK] status=%u bus=%u heap=%u words\r\n",
+                   (unsigned)uxTaskGetStackHighWaterMark(NULL),
+                   (unsigned)uxTaskGetStackHighWaterMark(s_axk_bus_task),
+                   (unsigned)xPortGetFreeHeapSize());
+        }
         vTaskDelay(pdMS_TO_TICKS(AXK_STATUS_PERIOD_MS));
     }
 }
@@ -83,6 +94,44 @@ static void axk_task_bus(void *param)
 }
 
 /**
+ * @brief 栈溢出钩子：打印任务名后复位（避免带着被踩坏的堆继续跑）
+ *
+ * @param[in] xTask        溢出任务句柄
+ * @param[in] *pcTaskName  任务名，可能为空
+ * @return    void
+ * @note  configCHECK_FOR_STACK_OVERFLOW = 2 时由内核在任务切换处调用
+ */
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+    (void)xTask;
+
+    printf("[FATAL] stack overflow: %s\r\n", (pcTaskName != NULL) ? pcTaskName : "?");
+
+    taskDISABLE_INTERRUPTS();
+    NVIC_SystemReset();
+
+    for (;;) {
+    }
+}
+
+/**
+ * @brief 堆分配失败钩子：打印后复位（任务/队列建不起来时不半残运行）
+ *
+ * @return void
+ * @note  configUSE_MALLOC_FAILED_HOOK = 1 时由内核调用
+ */
+void vApplicationMallocFailedHook(void)
+{
+    printf("[FATAL] malloc failed\r\n");
+
+    taskDISABLE_INTERRUPTS();
+    NVIC_SystemReset();
+
+    for (;;) {
+    }
+}
+
+/**
  * @brief 打印启动信息与零漂校准结果
  *
  * @return void
@@ -94,7 +143,7 @@ static void axk_print_banner(void)
 
     printf("\r\n=== AiPi-MagicV1 Power ===\r\n");
     printf("SYSCLK : %u Hz (%s)\r\n", (unsigned)SystemCoreClock,
-           (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x18" : "HSI 8MHz x18");
+           (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x15" : "HSI 8MHz x15");
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());
     printf("Kernel : FreeRTOS %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)\r\n");
@@ -128,6 +177,7 @@ int main(void)
 
     USART_Printf_Init(115200);
 
+
     if (axk_power_ch_init() != AXK_OK) {
         printf("[BOOT] power ch init failed\r\n");
     }
@@ -150,12 +200,22 @@ int main(void)
 
     if (xTaskCreate(axk_task_status, "pwr_status", AXK_TASK_STATUS_STACK, NULL,
                     AXK_TASK_STATUS_PRIO, NULL) != pdPASS) {
-        printf("[BOOT] create status task failed\r\n");
+        printf("[BOOT] FATAL: status task\r\n");
+        NVIC_SystemReset();                 /* 任务建不起来就别半残运行 */
     }
     if (xTaskCreate(axk_task_bus, "pwr_bus", AXK_TASK_BUS_STACK, NULL,
-                    AXK_TASK_BUS_PRIO, NULL) != pdPASS) {
-        printf("[BOOT] create bus task failed\r\n");
+                    AXK_TASK_BUS_PRIO, &s_axk_bus_task) != pdPASS) {
+        printf("[BOOT] FATAL: bus task\r\n");
+        NVIC_SystemReset();
     }
+
+    /* 看门狗：LSI 40 kHz / 64 分频 × 1250 = 2 s，状态任务每秒喂一次；
+     * 任何任务饿死/挂死都会在 2 s 内被复位恢复 */
+    IWDG_WriteAccessCmd(IWDG_WriteAccess_Enable);
+    IWDG_SetPrescaler(IWDG_Prescaler_64);
+    IWDG_SetReload(1250);
+    IWDG_ReloadCounter();
+    IWDG_Enable();
 
     vTaskStartScheduler();
 

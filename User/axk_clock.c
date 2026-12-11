@@ -10,7 +10,7 @@
 /**
  * @brief 空转等待（不依赖 SysTick，时钟切换前后都能用）
  *
- * @param[in]  loops    最长空转次数（约 4 周期/次，120 MHz 下 6M ≈ 200 ms）
+ * @param[in]  loops    最长空转次数（8 MHz HSI 下每轮约 1.1 us，180 k ≈ 200 ms）
  * @return     uint8_t  1: 已起振，0: 超时未起振
  * @note  每轮先查 HSERDY，起振就提前退出，正常情况只等几 ms
  */
@@ -49,9 +49,9 @@ static int32_t axk_clock_wait_pll(void)
 }
 
 /**
- * @brief 按给定来源配置 PLL 到 144 MHz 并切换系统时钟
+ * @brief 按给定来源配置 PLL 到 120 MHz 并切换系统时钟
  *
- * @param[in]  use_hse  1: PLL 取自 HSE（8 MHz x18），0: 取自 HSI（8 MHz x18）
+ * @param[in]  use_hse  1: PLL 取自 HSE（8 MHz x15），0: 取自 HSI（8 MHz x15）
  * @return     int32_t  操作状态
  *              - AXK_OK: 切换成功
  *              - AXK_ERR_TIMEOUT: PLL 锁定或时钟切换超时
@@ -83,11 +83,11 @@ static int32_t axk_clock_set_pll(int use_hse)
     cfgr |= (RCC_HPRE_DIV1 | RCC_PPRE2_DIV2 | RCC_PPRE1_DIV2);
     cfgr &= ~(RCC_PLLSRC | RCC_PLLXTPRE | RCC_PLLMULL);
     if (use_hse != 0) {
-        cfgr |= (RCC_PLLSRC_HSE | RCC_PLLXTPRE_HSE | RCC_PLLMULL18);
+        cfgr |= (RCC_PLLSRC_HSE | RCC_PLLXTPRE_HSE | RCC_PLLMULL15);
     } else {
         /* HSI 不分频（8 MHz）后 x18 */
         EXTEN->EXTEN_CTR |= EXTEN_PLL_HSI_PRE;
-        cfgr |= RCC_PLLMULL18;
+        cfgr |= RCC_PLLMULL15;
     }
     RCC->CFGR0 = cfgr;
 
@@ -110,13 +110,13 @@ static int32_t axk_clock_set_pll(int use_hse)
 }
 
 /**
- * @brief 初始化系统时钟：HSE x18 = 144 MHz，失败回落 HSI x18 = 144 MHz
+ * @brief 初始化系统时钟：HSE x15 = 120 MHz，失败回落 HSI x15 = 120 MHz
  *
  * @return int32_t 实际使用的时钟源
  *              - AXK_CLOCK_SRC_HSE: 外置晶振起振，PLL 取自 HSE
  *              - AXK_CLOCK_SRC_HSI: 晶振未起振，PLL 取自内部 RC
  *              - AXK_ERR_TIMEOUT: PLL 未能锁定（不应发生，属严重异常）
- * @note  分频：AHB = 144 MHz、APB2 = 72 MHz、APB1 = 72 MHz；
+ * @note  分频：AHB = 120 MHz、APB2 = 60 MHz、APB1 = 60 MHz；
  *        APB2 取 /2 是为了让 ADC 时钟 = 72/8 = 9 MHz（器件上限 14 MHz）。
  *        必须在 FreeRTOS 调度器启动前调用
  */
@@ -124,7 +124,7 @@ int32_t axk_clock_init(void)
 {
     int32_t  ret;
     uint8_t  hse_ok;
-    uint32_t wait_loops = AXK_CLOCK_HSE_WAIT_MS * 30000U;    /* ≈30 k 次/ms @120 MHz → 200 ms */
+    uint32_t wait_loops = AXK_CLOCK_HSE_WAIT_MS * 900U;     /* 8 MHz 下每轮约 1.1 us → 200 ms */
 
     /* 1) 拉起外置晶振，给足起振时间（厂商默认只等几 ms，冷启动常不够） */
     RCC->CTLR |= RCC_HSEON;

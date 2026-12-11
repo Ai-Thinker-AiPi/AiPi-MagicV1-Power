@@ -1,6 +1,6 @@
 /**
  * @file    axk_clock.h
- * @brief   系统时钟初始化：优先外置晶振，满频 144 MHz
+ * @brief   系统时钟初始化：优先外置晶振，满频 120 MHz
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
  * @note    厂商 SetSysClock() 的 HSE 分支在本板上实测不生效（HSEON 始终为 0），
@@ -12,7 +12,7 @@
 
 #include "axk_board.h"
 
-#define AXK_CLOCK_TARGET_HZ     144000000U  /**< CH32V203 最高主频 */
+#define AXK_CLOCK_TARGET_HZ     120000000U  /**< 实测可用最高主频（PLL x15） */
 #define AXK_CLOCK_HSE_WAIT_MS   200U        /**< 冷启动等晶振起振的上限（ms） */
 
 /**

@@ -16,6 +16,7 @@
 #define AXK_CURRENT_AVG_CNT     4U                  /**< 常规读取的算术平均次数 */
 #define AXK_CURRENT_CAL_CNT     8U                  /**< 零漂校准的算术平均次数 */
 
+
 /**
  * @brief 一次完整读取的结果
  */
@@ -89,5 +90,9 @@ int32_t axk_power_current_read_ch(uint8_t ch, int32_t *ma);
  *              - AXK_ERR_STATE: 未初始化（未校准）
  */
 int32_t axk_power_current_get_offset(uint8_t ch, uint16_t *mv);
+
+/* 遥测快照：由状态任务写，命令台 / SWD 只读，避免多任务并发驱动 ADC1 */
+extern axk_power_current_t g_axk_telemetry;
+extern volatile uint32_t   g_axk_telemetry_cnt;
 
 #endif /* AXK_POWER_CURRENT_H */

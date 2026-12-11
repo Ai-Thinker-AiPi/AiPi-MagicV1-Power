@@ -66,14 +66,18 @@
 
 | 项 | 实测 | 依据 |
 |---|---|---|
-| SYSCLK | **144 MHz**（HSE 8 MHz × PLL 18） | 启动横幅 `SYSCLK : 144000000 Hz (HSE 8MHz x18)` |
-| 分频 | AHB 144 / **APB2 72** / APB1 72 | APB2 取 /2 是为让 ADC = 72/8 = **9 MHz**（器件上限 14 MHz） |
-| 时钟源 | 外置晶振优先，失败回落 HSI（同为 144 MHz） | `axk_clock_init()`：拉 `HSEON` → 最长等 200 ms（起振即退）→ 成功用 HSE、否则 HSI |
+| SYSCLK | **120 MHz**（HSE 8 MHz × PLL 15） | 启动横幅 `SYSCLK : 120000000 Hz (HSE 8MHz x15)` |
+| 分频 | AHB 120 / **APB2 60** / APB1 60 | APB2 取 /2 是为让 ADC = 60/8 = **7.5 MHz**（器件上限 14 MHz） |
+| 时钟源 | 外置晶振优先，失败回落 HSI（同为 120 MHz） | `axk_clock_init()`：拉 `HSEON` → 最长等 200 ms（起振即退）→ 成功用 HSE、否则 HSI |
 | 厂商配置 | **停用**：`system_ch32v20x.c` 里所有 `SYSCLK_*` 已注释 | 厂商 HSE 分支实测不生效（见下） |
 
 > **为什么绕开厂商代码**：模板的 `SetSysClockTo120_HSE()` 在本板实测不生效（运行时 `HSEON=0`），
 > 把 `HSE_STARTUP_TIMEOUT` 从 `0x1000` 加到 `0xFFFF` 也没用；现在的 `axk_clock_init()` 自己做
 > 「使能 → 等起振 → 配 PLL → 切时钟」，并在启动横幅里打印实际时钟源，是否用上晶振一眼可见。
+>
+> **144 MHz 试过但不可用**：按 HSE×18（PLLMUL=0xF）配置时，实测 tick 只有 0.85×、USART 波特率偏高 16.7%、日志全乱 ——
+> 说明该片 PLL 在 ×18 时实际输出仍是 ~120 MHz（或 HSE 非 8 MHz），而软件按 144 算分频必然错。
+> 现在统一按 ×15 = 120 MHz 配置，`SystemCoreClock`、BRR、tick 三者自洽，实测 **1.00 Hz / 115200 干净**。
 >
 > ⚠️ **调试副作用**：SWD 连接（gdb attach）会扰动时钟——表现为 `CFGR` 回到 `0x0034040A`、
 > 日志突然变乱码、tick 变 ~420 Hz。判断时钟请以**复位后的启动横幅**为准；调试完复位一次即可恢复。

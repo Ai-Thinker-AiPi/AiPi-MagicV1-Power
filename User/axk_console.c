@@ -174,10 +174,11 @@ static void axk_console_set_mask(const char *mask_text)
  */
 static void axk_console_read_current(void)
 {
-    axk_power_current_t cur;
+    /* 只读状态任务的快照：命令台与状态任务并发驱动 ADC1 会串道（评审 P2） */
+    axk_power_current_t cur = g_axk_telemetry;
 
-    if (axk_power_current_read_all(&cur) != AXK_OK) {
-        (void)axk_ddcp_line_write_line("ERR current");
+    if (g_axk_telemetry_cnt == 0UL) {
+        (void)axk_ddcp_line_write_line("ERR current not ready");
         return;
     }
 
