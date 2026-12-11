@@ -1,9 +1,9 @@
-# Build outputs
+# CMake build tree
 build/
-Debug/
-Release/
-obj/
 out/
+
+# Build intermediates / artifacts
+obj/
 *.o
 *.d
 *.elf
