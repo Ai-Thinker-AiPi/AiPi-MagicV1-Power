@@ -90,6 +90,14 @@ uint32_t axk_ddcp_line_drop_count(void);
  * @return uint32_t 自启动以来 USART2 收到的字节数
  * @note  用来区分"一个字节都没进来"（接线/波特率）与"进了但没组成合法行"（协议）
  */
+/**
+ * @brief 读取线路错误次数（ORE/NE/FE）
+ *
+ * @return uint32_t 累计错误次数
+ * @note  增长说明是电气/波特率问题，而不是主机组包问题
+ */
+uint32_t axk_ddcp_line_err_count(void);
+
 uint32_t axk_ddcp_line_rx_bytes(void);
 
 #endif /* AXK_DDCP_LINE_H */
