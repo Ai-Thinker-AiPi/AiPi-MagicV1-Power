@@ -3,16 +3,12 @@
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（工具链为 Linux x64 预编译二进制，不能在 Windows 原生 shell 里跑）
 
-## 1. 工具链
+## 1. 子模块
 
-工具链以 git 子模块形式挂在本仓库下：
-
-| 项 | 值 |
-|---|---|
-| 子模块路径 | `tools/toolchain` |
-| 仓库 | <https://github.com/Ai-Thinker-AIoT/Ai-Thinker-WCH-Toolchain.git> |
-| 版本 | xPack GNU RISC-V Embedded GCC 12.5.0（binutils 2.45） |
-| 可执行前缀 | `riscv-none-elf-` |
+| 子模块 | 路径 | 仓库 | 用途 |
+|---|---|---|---|
+| 工具链 | `tools/toolchain` | <https://github.com/Ai-Thinker-AIoT/Ai-Thinker-WCH-Toolchain.git> | xPack GNU RISC-V Embedded GCC 12.5.0（binutils 2.45），前缀 `riscv-none-elf-` |
+| 协议 | `third_party/ddcp` | <https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP.git> | DDCP 设备-插件协议（仓库当前只有 LICENSE，协议层待接入） |
 
 首次检出：
 
@@ -22,14 +18,14 @@ cd AiPi-MagicV1-Power
 bash tools/toolchain/setup.sh        # 只校验存在性/版本，不改 shell 配置
 ```
 
-已有克隆（或缺工具链时）：
+已有克隆（或缺子模块时）：
 
 ```bash
 git submodule update --init --recursive
 ```
 
 > 工具链完整目录必须保留，`libexec/gcc/.../cc1`、`riscv-none-elf/bin/{as,ld}` 都在里面；
-> 只拷 `bin/` 是不行的。
+> 只拷 `bin/` 是不行的。协议子模块当前为空，未初始化也不影响编译。
 
 ## 2. 构建
 
@@ -60,27 +56,32 @@ cmake -B build -DMARCH=rv32imac_zicsr_zifencei
 
 ## 3. 与上游 MounRiver 模板的差异
 
-源码从 CH32V203 FreeRTOS 模板工程导入（见 `README.md` §4），为在本工具链 + 本板芯片上跑通，做了 4 处必要改动：
+源码从 CH32V203 FreeRTOS 模板工程导入，为在本工具链 + 本板芯片上跑通，做了 4 处必要改动：
 
 | # | 项 | 上游 | 现在 | 原因 |
 |---|---|---|---|---|
 | 1 | ISA 字符串 | `-march=rv32imacxw` | `-march=rv32imac_zicsr_zifencei` | xPack 是**上游 GCC**，没有实现 WCH 的 `xw` 厂商扩展，也不支持旧式把 `zicsr` 隐在 `i` 里的写法；`csrr/csrw`、`fence.i` 分别要求 `zicsr`、`zifencei`。本固件不使用 `xw` 的硬件压栈/中断尾链特性 |
 | 2 | 链接脚本 | `Ld/Link.ld` 选 64K Flash / 20K RAM 档（K8/C8/G8/F8） | 32K Flash / **10K RAM** 档（F6/G6/C6） | 板上是 **G6U6**（32K/10K）；按 20K 链接会用到不存在的 RAM |
-| 3 | FreeRTOS 堆 | `configTOTAL_HEAP_SIZE = 12 KB` | **6 KB** | 12 KB 在 10 KB SRAM 的片子上不可能成立 |
+| 3 | FreeRTOS 堆 | `configTOTAL_HEAP_SIZE = 12 KB` | **5 KB** | 12 KB 在 10 KB SRAM 的片子上不可能成立；功能代码进来后又从 6 KB 压到 5 KB |
 | 4 | 构建方式 | MounRiver Studio / Windows CMake | CMake + 工具链子模块（Linux/WSL） | 团队统一在 WSL 开发，`tools/toolchain` 免安装 |
 
 `printf` 仍是模板自带的实现：`DEBUG_UART1`（PA9 = USART1_TX，115200），与板上 `LOG_TXD` 一致。
 
-## 4. RAM/Flash 预算（当前模板）
+## 4. RAM/Flash 预算（含板级功能代码）
 
 ```
-FLASH 14436 B / 32768 B  (44%)
-RAM:  .data 148 + .bss 7112 + .stack 2048 = 9308 B / 10240 B (91%)
+FLASH 19304 B / 32768 B  (59%)       .text 19148 + .data 156
+RAM:  .data 156 + .bss 7332 + .stack 2048 = 9536 B / 10240 B (93%)
 ```
 
 - 栈 2 KB 由链接脚本固定在 RAM 顶部（`__stack_size = 2048`），FreeRTOS 中断栈复用同一段；
-- 堆 6 KB 在 `.bss` 里（`ucHeap`），idle/timer/两个 demo 任务各 256 words 从堆里分配，实际用掉约 4.3 KB；
-- 留给业务代码的静态 RAM 余量约 0.9 KB，加功能时优先减任务栈或堆。
+- 堆 5 KB 在 `.bss` 里（`ucHeap`）：idle + timer + `pwr_status`（256 字）+ `pwr_bus`（192 字）
+  约 3.8 KB，余量约 1.2 KB；
+- 分帧层双缓冲 2 × 513 B 常驻 `.bss`，是静态 RAM 的第二大块；
+- **链接器会做区间重叠检查**：`.bss` 长到顶到 `.stack` 会直接报
+  `section .stack VMA [...] overlaps section .bss VMA [...]`，不会静默越界（实测踩过一次）。
+
+余量约 0.7 KB，加功能时优先考虑：减堆、缩短任务栈、或把 512 B 行缓冲改成按需分配。
 
 ## 5. 烧录与调试（待定）
 

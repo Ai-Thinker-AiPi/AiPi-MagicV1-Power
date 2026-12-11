@@ -74,6 +74,10 @@ add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=..)
 # ---------------------------------------------------------------------------
 set(SRC_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/User/main.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_ch.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_adc.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_ddcp_line.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_console.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/ch32v20x_it.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/system_ch32v20x.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Startup/startup_ch32v20x_D6.S"

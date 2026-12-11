@@ -18,10 +18,12 @@
 **English summary.** Firmware for the AiPi-MagicV1 **Power board** — a CH32V203G6U6 (RISC-V,
 QFN-28) supervisor that switches six 5 V output channels, samples their current through INA180
 amplifiers, gates an external ADC input, and talks to the rest of the product over USART2.
-The tree currently holds the imported CH32V203 FreeRTOS bring-up template (two demo tasks +
-UART log); product logic comes next. Build happens in WSL2 with CMake, using the RISC-V toolchain
-carried as the `tools/toolchain` git submodule — no MounRiver Studio needed.
-Pin assignment: [docs/gpio-allocation.md](docs/gpio-allocation.md) · Build guide: [docs/build.md](docs/build.md).
+Implemented so far: board bring-up, six-channel load-switch control (idempotent), 8-channel ADC
+sampling, a bench command console, and a DDCP-compliant line framer on the plugin bus (protocol
+semantics come from the `third_party/ddcp` submodule). Build happens in WSL2 with CMake, using the
+RISC-V toolchain carried as the `tools/toolchain` git submodule — no MounRiver Studio needed.
+Pin assignment: [docs/gpio-allocation.md](docs/gpio-allocation.md) · Firmware guide:
+[docs/firmware.md](docs/firmware.md) · Build guide: [docs/build.md](docs/build.md).
 
 ## 1. 这块板是什么
 
@@ -87,29 +89,48 @@ flowchart LR
 
 ## 4. 源码结构
 
-当前树为 **CH32V203 FreeRTOS 模板工程**（MounRiver 生成）：两个 demo 任务翻转 PA0/PA1 并打串口日志，
-只有板级最小系统，**尚无产品逻辑**。
-
 ```
 CMakeLists.txt       构建入口（工具链指向 tools/toolchain 子模块）
-User/                应用层：main.c、中断向量表、系统时钟、FreeRTOSConfig.h
+User/                应用层
+  main.c               初始化顺序、FreeRTOS 任务
+  axk_board.h          板级引脚/常量/返回码
+  axk_power_ch.c       六路负载开关（幂等 set/get）
+  axk_power_adc.c      ADC1 采样：6 路电流 + 外部 ADC（门控）
+  axk_ddcp_line.c      USART2 按行分帧（DDCP 物理层，512 B / 5 ms 半行）
+  axk_console.c        台架 ASCII 命令台（DDCP 接入后关闭）
+  FreeRTOSConfig.h     内核配置（堆 5 KB，tick 500 Hz）
 Core/                core_riscv.c/h（CSR 访问、中断使能）
 Peripheral/          CH32V20x 标准外设库（inc/ + src/）
-Startup/             startup_ch32v20x_D6.S（D6 = CH32V203 系列）
-Ld/Link.ld           链接脚本（已改为 32K Flash / 10K RAM）
+Startup/             startup_ch32v20x_D6.S
+Ld/Link.ld           链接脚本（32K Flash / 10K RAM）
 Debug/               printf 重定向到 USART1（PA9）
 FreeRTOS/            FreeRTOS Kernel V10.4.6 + RISC-V 移植层 + heap_4
-tools/toolchain/     工具链子模块（见 docs/build.md）
-docs/                硬件文档（GPIO 分配、构建说明）
+third_party/ddcp/    DDCP 协议子模块（当前仓库为空，协议层待接入）
+tools/toolchain/     RISC-V 工具链子模块
+docs/                硬件与固件文档
 ```
 
 `.cproject` / `.project` / `.template` / `FreeRTOS.launch` 是 MounRiver Studio / Eclipse 的工程文件，
 仅作参考保留；**支持的构建路径是 CMake + WSL**。
 
-> ⚠️ 模板 demo 翻转的是 **PA0 / PA1**，在本板上分别是 `CH1_ADC`（CH1 采样）和 `EXP_ADC`（外部 ADC）。
-> 上板跑 demo 前先把这段改成实际负载开关 EN（如 PB7 / PB4），或只验证串口输出。
+## 5. 已实现功能与台架调试
 
-## 5. 构建
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| 六路负载开关 | ✅ | 幂等 `set/get/set_mask`，上电默认全关 |
+| 电流采样 | ✅ | INA180A3 + 10 mΩ → 1 mV = 1 mA，8 路含外部 ADC |
+| 外部 ADC | ✅ | PB0 门控 + 2 ms 建立 + 自动关断，实际电压 ×2 |
+| 故障回读 | ✅ | U13 `FLG` 低有效已反相，状态行每秒上报 |
+| 插件总线分帧 | ✅ | USART2 115200，`\n` 成行，≤512 B，~6 ms 半行丢弃 |
+| 台架命令台 | ✅ | `help / stat / ch / mask / adc`，ASCII（仅台架） |
+| DDCP 协议层 | ⬜ | 子模块 `third_party/ddcp` 待填充，接缝 `axk_ddcp_line_set_handler()` |
+
+日志口每秒一行状态、台架命令清单、DDCP 接缝与已知限制见 **[docs/firmware.md](docs/firmware.md)**。
+
+> ⚠️ 命令台是 ASCII，与 DDCP「总线上只许 JSON」冲突；协议层接入时把
+> `AXK_CONSOLE_ENABLE` 置 0。
+
+## 6. 构建
 
 在 WSL2（Ubuntu 20.04 x86_64）里：
 
@@ -126,30 +147,32 @@ cmake --build build -j
 `tools/toolchain` 引入（<https://github.com/Ai-Thinker-AIoT/Ai-Thinker-WCH-Toolchain.git>）。
 详细说明、与上游模板的差异（ISA、链接脚本、堆大小）与 RAM 预算见 **[docs/build.md](docs/build.md)**。
 
-## 6. 烧录与调试（待定）
+## 7. 烧录与调试（待定）
 
 SWD（PA13/PA14）烧录，需 WCH-Link/WCH-LinkE 类调试器。**注意**：原理图上 `SWDIO`/`SWCLK` 目前只有
 网络标号、未接排针或测试点（[gpio-allocation.md §六-④](docs/gpio-allocation.md)），首版烧录前需确认
 板上是否有 SWD 测试盘。串口日志走 USART1 / PA9 / 115200。
 
-## 7. 仓库状态
+## 8. 仓库状态
 
 | 项 | 状态 |
 |---|---|
 | 硬件文档（GPIO 分配、构建说明） | ✅ |
-| 固件源码 | ✅ 已导入 CH32V203 FreeRTOS 模板，可在 WSL 编译 |
-| 产品逻辑（六路开关/采样/串口协议） | ⬜ 待开发 |
+| 固件工程（可编译、可烧录结构） | ✅ |
+| 板级功能（通道/采样/门控/故障） | ✅ 已实现，待在板验证 |
+| DDCP 协议层 | ⬜ 待 `third_party/ddcp` 子模块填充后接入 |
 | 烧录流程 | ⬜ 待调试器方案确定 |
 
-## 8. 相关仓库与文档
+## 9. 相关仓库与文档
 
 | 内容 | 位置 |
 |---|---|
 | 主控 / 产品程序 | `Ai-Thinker-AiPi/AiPi-MagicV1-RTOS` |
 | 内核与平台层 | `Ai-Thinker-AiPi/AiPi-OS` |
-| 本板原理图 | 立创EDA 专业版工程 `AiPi-MagicV1 / Power_Board`（图页 `Power / MAIN`、`Power / INA180X6`） |
+| 设备-插件协议 | `Ai-Thinker-AiPi/AiPi-Magic-DDCP`（本仓库子模块） |
+| 本板原理图 | 立创EDA 专业版工程 `AiPi-MagicV1 / Power_Board` |
 
-## 9. 许可证
+## 10. 许可证
 
 [MIT](LICENSE) © Ai-Thinker AiPi
 

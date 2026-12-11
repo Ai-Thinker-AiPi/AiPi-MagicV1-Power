@@ -1,3 +1,6 @@
 [submodule "tools/toolchain"]
 	path = tools/toolchain
 	url = https://github.com/Ai-Thinker-AIoT/Ai-Thinker-WCH-Toolchain.git
+[submodule "third_party/ddcp"]
+	path = third_party/ddcp
+	url = https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP.git

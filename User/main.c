@@ -1,102 +1,102 @@
-/********************************** (C) COPYRIGHT *******************************
- * File Name          : main.c
- * Author             : WCH
- * Version            : V1.0.0
- * Date               : 2023/12/29
- * Description        : Main program body.
- *********************************************************************************
- * Copyright (c) 2021 Nanjing Qinheng Microelectronics Co., Ltd.
- * Attention: This software (modified or not) and binary are used for 
- * microcontroller manufactured by Nanjing Qinheng Microelectronics.
- *******************************************************************************/
-
-/*
- *@Note
- *task1 and task2 alternate printing
+/**
+ * @file    main.c
+ * @brief   AiPi-MagicV1 Power 板主程序：六路负载开关、模拟量采样、DDCP 总线分帧
+ * @author  Ai-Thinker AiPi
+ * @date    2026-12-11
+ * @note    日志口 USART1（PA9，115200）；插件总线 USART2（PA2/PA3，115200），
+ *          总线分帧已就绪，DDCP 协议层待外部子模块接入
  */
+
+#include <stdio.h>
 
 #include "debug.h"
 #include "FreeRTOS.h"
 #include "task.h"
 
-/* Global define */
-#define TASK1_TASK_PRIO     5
-#define TASK1_STK_SIZE      256
-#define TASK2_TASK_PRIO     5
-#define TASK2_STK_SIZE      256
+#include "axk_board.h"
+#include "axk_console.h"
+#include "axk_ddcp_line.h"
+#include "axk_power_adc.h"
+#include "axk_power_ch.h"
 
-/* Global Variable */
-TaskHandle_t Task1Task_Handler;
-TaskHandle_t Task2Task_Handler;
+#define AXK_TASK_STATUS_PRIO    3U      /**< 状态任务优先级 */
+#define AXK_TASK_STATUS_STACK   256U    /**< 状态任务栈（字） */
+#define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
+#define AXK_TASK_BUS_STACK      192U    /**< 总线任务栈（字） */
+#define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
+#define AXK_STATUS_PERIOD_MS    1000U   /**< 状态上报周期（ms） */
 
-
-/*********************************************************************
- * @fn      GPIO_Toggle_INIT
+/**
+ * @brief 状态任务：每秒采样一次并打印到日志口
  *
- * @brief   Initializes GPIOA.0/1
- *
- * @return  none
+ * @param[in] *param    未使用
+ * @return    void
+ * @note  1 mV 采样电压 = 1 mA 负载电流（10 mΩ 分流 + INA180A3 增益 100）
  */
-void GPIO_Toggle_INIT(void)
+static void axk_task_status(void *param)
 {
-  GPIO_InitTypeDef  GPIO_InitStructure={0};
+    axk_adc_sample_t sample;
+    uint8_t          idx;
 
-  RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA,ENABLE);
-  GPIO_InitStructure.GPIO_Pin = GPIO_Pin_0|GPIO_Pin_1;
-  GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_PP;
-  GPIO_InitStructure.GPIO_Speed=GPIO_Speed_50MHz;
-  GPIO_Init(GPIOA, &GPIO_InitStructure);
-}
+    (void)param;
 
+    for (;;) {
+        if (axk_power_adc_sample(&sample) == AXK_OK) {
+            printf("[PWR] mask=0x%02X flg=%d drop=%u | ",
+                   (unsigned)axk_power_ch_get_mask(),
+                   (int)axk_power_ch_get_fault(),
+                   (unsigned)axk_ddcp_line_drop_count());
+            for (idx = 0U; idx < AXK_BOARD_CH_NUM; idx++) {
+                printf("CH%u=%4umA ", (unsigned)(idx + 1U), (unsigned)sample.mv[idx]);
+            }
+            printf("| EXP=%4umV x2=%5umV\r\n",
+                   (unsigned)sample.mv[AXK_BOARD_ADC_EXP_IDX],
+                   (unsigned)(sample.mv[AXK_BOARD_ADC_EXP_IDX] * AXK_BOARD_EXP_ADC_DIV));
+        } else {
+            printf("[PWR] adc sample failed\r\n");
+        }
 
-/*********************************************************************
- * @fn      task1_task
- *
- * @brief   task1 program.
- *
- * @param  *pvParameters - Parameters point of task1
- *
- * @return  none
- */
-void task1_task(void *pvParameters)
-{
-    while(1)
-    {
-        printf("task1 entry\r\n");
-        GPIO_SetBits(GPIOA, GPIO_Pin_0);
-        vTaskDelay(250);
-        GPIO_ResetBits(GPIOA, GPIO_Pin_0);
-        vTaskDelay(250);
+        vTaskDelay(pdMS_TO_TICKS(AXK_STATUS_PERIOD_MS));
     }
 }
 
-/*********************************************************************
- * @fn      task2_task
+/**
+ * @brief 总线任务：周期轮询分帧层，交付整行给已注册的处理器
  *
- * @brief   task2 program.
- *
- * @param  *pvParameters - Parameters point of task2
- *
- * @return  none
+ * @param[in] *param    未使用
+ * @return    void
+ * @note  轮询周期 2 ms，分帧层据此判定 5 ms 半行超时（3 次轮询 ≈ 6 ms）
  */
-void task2_task(void *pvParameters)
+static void axk_task_bus(void *param)
 {
-    while(1)
-    {
-        printf("task2 entry\r\n");
-        GPIO_ResetBits(GPIOA, GPIO_Pin_1);
-        vTaskDelay(500);
-        GPIO_SetBits(GPIOA, GPIO_Pin_1);
-        vTaskDelay(500);
+    (void)param;
+
+    for (;;) {
+        axk_ddcp_line_poll();
+        vTaskDelay(pdMS_TO_TICKS(AXK_TASK_BUS_POLL_MS));
     }
 }
 
-/*********************************************************************
- * @fn      main
+/**
+ * @brief 打印启动信息
  *
- * @brief   Main program.
+ * @return void
+ */
+static void axk_print_banner(void)
+{
+    printf("\r\n=== AiPi-MagicV1 Power ===\r\n");
+    printf("SYSCLK : %u Hz\r\n", (unsigned)SystemCoreClock);
+    printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());
+    printf("Kernel : FreeRTOS %s\r\n", tskKERNEL_VERSION_NUMBER);
+    printf("Bus    : USART2 115200 (DDCP framing), Log: USART1 115200\r\n");
+    printf("Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)\r\n");
+}
+
+/**
+ * @brief 主入口
  *
- * @return  none
+ * @return int 不会返回
+ * @note  启动顺序：时钟 → 日志 → 板级外设 → 任务 → 调度器
  */
 int main(void)
 {
@@ -104,30 +104,34 @@ int main(void)
     SystemCoreClockUpdate();
     Delay_Init();
     USART_Printf_Init(115200);
-    printf("SystemClk:%d\r\n",SystemCoreClock);
-    printf( "ChipID:%08x\r\n", DBGMCU_GetCHIPID() );
-    printf("FreeRTOS Kernel Version:%s\r\n",tskKERNEL_VERSION_NUMBER);
 
-    GPIO_Toggle_INIT();
-    /* create two task */
-    xTaskCreate((TaskFunction_t )task2_task,
-                        (const char*    )"task2",
-                        (uint16_t       )TASK2_STK_SIZE,
-                        (void*          )NULL,
-                        (UBaseType_t    )TASK2_TASK_PRIO,
-                        (TaskHandle_t*  )&Task2Task_Handler);
+    axk_print_banner();
 
-    xTaskCreate((TaskFunction_t )task1_task,
-                    (const char*    )"task1",
-                    (uint16_t       )TASK1_STK_SIZE,
-                    (void*          )NULL,
-                    (UBaseType_t    )TASK1_TASK_PRIO,
-                    (TaskHandle_t*  )&Task1Task_Handler);
+    if (axk_power_ch_init() != AXK_OK) {
+        printf("[BOOT] power ch init failed\r\n");
+    }
+    if (axk_power_adc_init() != AXK_OK) {
+        printf("[BOOT] adc init failed\r\n");
+    }
+    if (axk_ddcp_line_init() != AXK_OK) {
+        printf("[BOOT] bus init failed\r\n");
+    }
+    if (axk_console_init() != AXK_OK) {
+        printf("[BOOT] console init failed\r\n");
+    }
+
+    if (xTaskCreate(axk_task_status, "pwr_status", AXK_TASK_STATUS_STACK, NULL,
+                    AXK_TASK_STATUS_PRIO, NULL) != pdPASS) {
+        printf("[BOOT] create status task failed\r\n");
+    }
+    if (xTaskCreate(axk_task_bus, "pwr_bus", AXK_TASK_BUS_STACK, NULL,
+                    AXK_TASK_BUS_PRIO, NULL) != pdPASS) {
+        printf("[BOOT] create bus task failed\r\n");
+    }
+
     vTaskStartScheduler();
 
-    while(1)
-    {
-        printf("shouldn't run at here!!\n");
+    for (;;) {
+        /* 调度器启动失败才会走到这里 */
     }
 }
-
