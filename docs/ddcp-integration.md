@@ -33,9 +33,9 @@ client → server : ping (id=4)                        → result{}
 
 | cap | alias | 入参 value | 出参 value | 说明 |
 |---|---|---|---|---|
-| 1.1–1.6 | `ch1`…`ch6` | 1 = 开，0 = 关 | 当前 6 位掩码（bit0=CH1） | 对应 U2…U7（EN：PB7/PB4/PB3/PA10/PA15/PA12） |
-| 1.7 | `read` | 0–5 = CH1–CH6 电流；6 = 故障标志；7 = 外部 ADC；**8 = 六路插拔位图** | 电流 mA / 0 或 1 / 电压 mV / 位图 | 电流读 250 ms 遥测快照，不触发采样 |
-| 1.8 | `mask` | 0–63 | 当前掩码 | 一次设定六路（安全息兵用）；>63 返回错误 |
+| 1.1–1.6 | `ch1 on/off` … `ch6 on/off` | 1 = 开，0 = 关 | 当前 6 位掩码（bit0=CH1） | 对应 U2…U7（EN：PB7/PB4/PB3/PA10/PA15/PA12） |
+| 1.7 | `read 0-8` | 0–5 = CH1–CH6 电流；6 = 故障标志；7 = 外部 ADC；**8 = 六路插拔位图** | 电流 mA / 0 或 1 / 电压 mV / 位图 | 电流读 250 ms 遥测快照，不触发采样 |
+| 1.8 | `mask 0-63` | 0–63 | 当前掩码 | 一次设定六路（安全息兵用）；>63 返回错误 |
 
 `read` 的索引约定：
 
@@ -96,6 +96,31 @@ client → server : ping (id=4)                        → result{}
 1. 永远带 `"arguments":{"value":N}`，N 必须落在 int16（v1.5.0 起缺参会明确报 `-32602`）；
 2. 收到 `-32602` 说明组包有问题，**不要重发**，先修报文；
 3. 只有"完全取不到 id"的语法错才会静默；带 id 的错误都会回码，按码处理即可。
+
+## 3.7 报文尺寸实测（512 B 行上限）
+
+本板只暴露 8 条能力，单条应答离 512 B 很远，尺寸不是当前瓶颈：
+
+| 报文 | 实测字节 | 距 512 B 余量 |
+|---|---|---|
+| `initialize` 应答 | **147 B** | 365 B |
+| `tools/list` 应答（8 条，带参数域描述） | **378 B** | 134 B |
+| `tools/call` 应答 | **45–46 B** | 466 B |
+| `ping` 应答 | **36 B** | 476 B |
+| `notifications/event` | **82 B** | 430 B |
+| 客户端 `tools/call` 请求（参考） | **94 B** | — |
+
+> 结论：`tools/list` 是唯一接近上限的报文（74%）。若将来要加 `inputSchema`（每条约 +60 B），
+> 8 条会到约 860 B，必然超限——那时只能减条数或分页，不能靠调大 `AXK_DDCP_LINE_MAX`（对端写死 512）。
+
+**2026-12-11 实测的一次完整交互**（主控发 `1.1 value=1`，负载 >7 mA 触发插拔事件）：
+
+```
+[BUS] rx 94B: {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"1.1","arguments":{"value":1}}}
+[BUS] tx 82B: {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.1","value":1}}
+[BUS] rx 94B: {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"1.1","arguments":{"value":1}}}
+[BUS] tx 45B: {"jsonrpc":"2.0","id":6,"result":{"value":1}}
+```
 
 ## 4. 错误约定（本固件当前行为）
 

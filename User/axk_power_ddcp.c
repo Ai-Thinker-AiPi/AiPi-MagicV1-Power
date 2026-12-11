@@ -237,14 +237,14 @@ static int32_t axk_cap_mask(int16_t in, int16_t *out)
  * @note  1.1~1.6 六路开关；1.7 复用读（0~5 电流、6 故障、7 外部 ADC）；1.8 掩码
  */
 static const axk_ddcp_plugin_cap_t s_axk_caps[AXK_DDCP_CAP_CNT] = {
-    { AXK_DDCP_PLUGIN_ID, 1U, "ch1",  axk_cap_ch1  },
-    { AXK_DDCP_PLUGIN_ID, 2U, "ch2",  axk_cap_ch2  },
-    { AXK_DDCP_PLUGIN_ID, 3U, "ch3",  axk_cap_ch3  },
-    { AXK_DDCP_PLUGIN_ID, 4U, "ch4",  axk_cap_ch4  },
-    { AXK_DDCP_PLUGIN_ID, 5U, "ch5",  axk_cap_ch5  },
-    { AXK_DDCP_PLUGIN_ID, 6U, "ch6",  axk_cap_ch6  },
-    { AXK_DDCP_PLUGIN_ID, 7U, "read", axk_cap_read },
-    { AXK_DDCP_PLUGIN_ID, 8U, "mask", axk_cap_mask },
+    { AXK_DDCP_PLUGIN_ID, 1U, "ch1 on/off", axk_cap_ch1  },
+    { AXK_DDCP_PLUGIN_ID, 2U, "ch2 on/off", axk_cap_ch2  },
+    { AXK_DDCP_PLUGIN_ID, 3U, "ch3 on/off", axk_cap_ch3  },
+    { AXK_DDCP_PLUGIN_ID, 4U, "ch4 on/off", axk_cap_ch4  },
+    { AXK_DDCP_PLUGIN_ID, 5U, "ch5 on/off", axk_cap_ch5  },
+    { AXK_DDCP_PLUGIN_ID, 6U, "ch6 on/off", axk_cap_ch6  },
+    { AXK_DDCP_PLUGIN_ID, 7U, "read 0-8", axk_cap_read },
+    { AXK_DDCP_PLUGIN_ID, 8U, "mask 0-63", axk_cap_mask },
 };
 
 /**
@@ -349,8 +349,8 @@ void axk_power_ddcp_dump_trace(void)
     }
 
     taskENTER_CRITICAL();
-    (void)memcpy(rx, s_axk_tr_rx, sizeof(rx));
-    (void)memcpy(tx, s_axk_tr_tx, sizeof(tx));
+    (void)memcpy(rx, s_axk_tr_rx, AXK_DDCP_TRACE_LEN + 1U);   /* 注意：rx 是指针，不能 sizeof(rx) */
+    (void)memcpy(tx, s_axk_tr_tx, AXK_DDCP_TRACE_LEN + 1U);
     rl = s_axk_tr_rx_len;
     tl = s_axk_tr_tx_len;
     s_axk_tr_done = s_axk_tr_seq;
