@@ -45,6 +45,22 @@ int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
  * @param[out] *ready   是否已收到 notifications/initialized，可空
  * @return     void
  */
+/**
+ * @brief 读取 DDCP 统计（联调时看总线是否真有报文进来）
+ *
+ * @param[out] *req     已处理请求数，可空
+ * @param[out] *err     应答失败/坏行数，可空
+ * @param[out] *ready   是否已收到 notifications/initialized，可空
+ * @return     void
+ */
 void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready);
+
+/**
+ * @brief 把最近一条收/发报文打到日志（由状态任务调用，避免与总线任务抢 printf）
+ *
+ * @return void
+ * @note  只在有新收发时输出，联调期用来确认主机到底发了什么、我们回了什么
+ */
+void axk_power_ddcp_dump_trace(void);
 
 #endif /* AXK_POWER_DDCP_H */

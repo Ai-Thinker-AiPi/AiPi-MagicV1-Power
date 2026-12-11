@@ -82,4 +82,12 @@ void axk_ddcp_line_poll(void);
  */
 uint32_t axk_ddcp_line_drop_count(void);
 
+/**
+ * @brief 读取总线上收到的字节总数（不看组行是否成功）
+ *
+ * @return uint32_t 自启动以来 USART2 收到的字节数
+ * @note  用来区分"一个字节都没进来"（接线/波特率）与"进了但没组成合法行"（协议）
+ */
+uint32_t axk_ddcp_line_rx_bytes(void);
+
 #endif /* AXK_DDCP_LINE_H */

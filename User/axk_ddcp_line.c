@@ -327,3 +327,14 @@ uint32_t axk_ddcp_line_drop_count(void)
 {
     return s_axk_drop_cnt;
 }
+
+/**
+ * @brief 读取总线上收到的字节总数
+ *
+ * @return uint32_t 自启动以来 USART2 收到的字节数
+ * @note  不看是否组成合法行；为 0 说明字节根本没进来
+ */
+uint32_t axk_ddcp_line_rx_bytes(void)
+{
+    return s_axk_rx_seq;
+}

@@ -79,8 +79,8 @@ RAM:  .data 156 + .bss 7304 + .stack 1536 = 8996 B / 10240 B (88%)
   + TCB，实测空闲 608 B（DDCP 插件占 564 B，已从堆回收 512 B）；`configUSE_TIMERS=0`（省 1 KB 堆与 timer 任务）；
 - 已开 `configCHECK_FOR_STACK_OVERFLOW=2` + `vApplicationStackOverflowHook`（打印任务名后复位）、
   `configUSE_MALLOC_FAILED_HOOK`、`INCLUDE_uxTaskGetStackHighWaterMark`；状态任务每 30 s 打一行
-  `[STK] status=<空闲字> bus=<空闲字> heap=<字节>`，实测 status 余 222/384 字、bus 余 214/256 字；
-- **IWDG 2 s 兜底**（LSI 40 kHz / 64 × 1250），状态任务每秒喂狗：任务饿死或外设挂死会自动复位；
+  `[STK] status=<空闲字> bus=<空闲字> heap=<字节>`（每 10 s 一行），实测 status 余 194/384 字、bus 余 214/256 字；
+- **IWDG 2 s 兜底**（LSI 40 kHz / 64 × 1250），状态任务每 250 ms 喂狗：任务饿死或外设挂死会自动复位；
 - 分帧层双缓冲 2 × 513 B 常驻 `.bss`，是静态 RAM 的第二大块；
 - **链接器会做区间重叠检查**：`.bss` 长到顶到 `.stack` 会直接报
   `section .stack VMA [...] overlaps section .bss VMA [...]`，不会静默越界（实测踩过一次）。

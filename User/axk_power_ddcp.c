@@ -7,6 +7,11 @@
  *          以 '{' 开头的行交给 DDCP，其余行交给台架命令台（过渡期并存）
  */
 
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include <string.h>
+
 #include "axk_power_ddcp.h"
 
 #include "axk/comm/axk_ddcp_plugin.h"
@@ -20,6 +25,33 @@
 #define AXK_DDCP_CAP_CNT    8U      /* 协议层上限 AXK_DDCP_TOOLS_MAX = 8，超过会被静默截断 */
 
 static axk_ddcp_plugin_t s_axk_ddcp_plugin;     /**< 插件实例 */
+
+/** @brief 联调日志：最近一条收/发报文的截断副本（printf 只允许状态任务调用） */
+#define AXK_DDCP_TRACE_LEN  96U
+static char s_axk_tr_rx[AXK_DDCP_TRACE_LEN + 1U];
+static char s_axk_tr_tx[AXK_DDCP_TRACE_LEN + 1U];
+static volatile uint16_t s_axk_tr_rx_len;
+static volatile uint16_t s_axk_tr_tx_len;
+static volatile uint32_t s_axk_tr_seq;
+static uint32_t s_axk_tr_done;
+
+/**
+ * @brief 记录一条报文副本（超长截断）
+ *
+ * @param[in]  *dst  目标缓冲，不可为空
+ * @param[out] *len  实际记录长度，不可为空
+ * @param[in]  *src  源数据，不可为空
+ * @param[in]  n     源长度
+ * @return     void
+ */
+static void axk_ddcp_trace_rec(char *dst, volatile uint16_t *len, const char *src, uint16_t n)
+{
+    uint16_t k = (n > AXK_DDCP_TRACE_LEN) ? AXK_DDCP_TRACE_LEN : n;
+
+    (void)memcpy(dst, src, k);
+    dst[k] = '\0';
+    *len = k;
+}
 
 /**
  * @brief 把 int32 电流钳到 int16 范围（DDCP 载荷只有 16 位）
@@ -210,6 +242,8 @@ static int32_t axk_power_ddcp_write(void *ctx, const uint8_t *buf, uint16_t len)
 {
     (void)ctx;
 
+    axk_ddcp_trace_rec(s_axk_tr_tx, &s_axk_tr_tx_len, (const char *)buf, len);
+
     if (axk_ddcp_line_write((const char *)buf, len) != AXK_OK) {
         return -1;
     }
@@ -231,6 +265,9 @@ static int32_t axk_power_ddcp_write(void *ctx, const uint8_t *buf, uint16_t len)
  */
 static void axk_power_ddcp_on_line(const char *line, uint16_t len)
 {
+    axk_ddcp_trace_rec(s_axk_tr_rx, &s_axk_tr_rx_len, line, len);
+    s_axk_tr_seq++;
+
     if ((line != NULL) && (len > 0U) && (line[0] == '{')) {
         (void)axk_ddcp_plugin_feed(&s_axk_ddcp_plugin, (const uint8_t *)line, (uint32_t)len);
         (void)axk_ddcp_plugin_feed(&s_axk_ddcp_plugin, (const uint8_t *)"\n", 1U);
@@ -260,6 +297,35 @@ int32_t axk_power_ddcp_init(void)
     }
 
     return axk_ddcp_line_set_handler(axk_power_ddcp_on_line);
+}
+
+/**
+ * @brief 把最近一条收/发报文打到日志
+ *
+ * @return void
+ * @note  由状态任务调用：printf 不可重入，必须只有一个任务在打印
+ */
+void axk_power_ddcp_dump_trace(void)
+{
+    char     rx[AXK_DDCP_TRACE_LEN + 1U];
+    char     tx[AXK_DDCP_TRACE_LEN + 1U];
+    uint16_t rl;
+    uint16_t tl;
+
+    if (s_axk_tr_seq == s_axk_tr_done) {
+        return;
+    }
+
+    taskENTER_CRITICAL();
+    (void)memcpy(rx, s_axk_tr_rx, sizeof(rx));
+    (void)memcpy(tx, s_axk_tr_tx, sizeof(tx));
+    rl = s_axk_tr_rx_len;
+    tl = s_axk_tr_tx_len;
+    s_axk_tr_done = s_axk_tr_seq;
+    taskEXIT_CRITICAL();
+
+    printf("[BUS] rx %uB: %s\r\n", (unsigned)rl, rx);
+    printf("[BUS] tx %uB: %s\r\n", (unsigned)tl, tx);
 }
 
 /**

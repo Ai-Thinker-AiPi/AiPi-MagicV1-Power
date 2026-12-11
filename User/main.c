@@ -27,7 +27,7 @@
 #define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
 #define AXK_TASK_BUS_STACK      256U    /**< 总线任务栈（字） */
 #define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
-#define AXK_STATUS_PERIOD_MS    1000U   /**< 状态上报周期（ms） */
+#define AXK_STATUS_PERIOD_MS    250U    /**< 状态上报周期（ms），联调期 4 Hz；115200 下约 45% 占用 */
 
 axk_power_current_t g_axk_telemetry;      /**< 最近一次采样（供 SWD 观察） */
 volatile uint32_t   g_axk_telemetry_cnt;  /**< 采样计数，SWD 观察心跳用 */
@@ -53,6 +53,7 @@ static void axk_task_status(void *param)
 
     for (;;) {
         axk_power_ddcp_get_stats(&s_axk_ddcp_req, &s_axk_ddcp_err, &s_axk_ddcp_ready);
+        axk_power_ddcp_dump_trace();        /* 联调：打印最近一收一发 */
         if (axk_power_current_read_all(&cur) == AXK_OK) {
             g_axk_telemetry = cur;
             g_axk_telemetry_cnt++;
@@ -63,16 +64,17 @@ static void axk_task_status(void *param)
             for (idx = 0U; idx < AXK_CURRENT_CH_NUM; idx++) {
                 printf("CH%u=%5dmA ", (unsigned)(idx + 1U), (int)cur.ma[idx]);
             }
-            printf("| EXP=%4umV in=%5umV | ddcp=%u/%u/%u\r\n",
+            printf("| EXP=%4umV in=%5umV | ddcp=%u/%u/%u rx=%uB\r\n",
                    (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv,
-                   (unsigned)s_axk_ddcp_req, (unsigned)s_axk_ddcp_err, (unsigned)s_axk_ddcp_ready);
+                   (unsigned)s_axk_ddcp_req, (unsigned)s_axk_ddcp_err, (unsigned)s_axk_ddcp_ready,
+                   (unsigned)axk_ddcp_line_rx_bytes());
         } else {
             printf("[PWR] current read failed\r\n");
         }
 
         IWDG_ReloadCounter();               /* 心跳：状态任务活着就不复位 */
         s_axk_status_cnt++;
-        if ((s_axk_status_cnt % 30U) == 0U) {
+        if ((s_axk_status_cnt % 40U) == 0U) {        /* 40 × 250 ms = 10 s 打一次水位 */
             printf("[STK] status=%u bus=%u heap=%u words\r\n",
                    (unsigned)uxTaskGetStackHighWaterMark(NULL),
                    (unsigned)uxTaskGetStackHighWaterMark(s_axk_bus_task),

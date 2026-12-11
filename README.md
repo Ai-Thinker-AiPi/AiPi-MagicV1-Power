@@ -127,7 +127,7 @@ docs/                硬件与固件文档
 | SWD 监视 | ✅ | `tools/monitor.sh`（无串口也能看掩码/电流/外部 ADC） |
 | DDCP 协议层 | 🅿️ 纯待办 | 子模块 `third_party/ddcp` 为空，暂不排期；接缝 `axk_ddcp_line_set_handler()` 已就位 |
 
-日志口每秒一行状态、台架命令清单、DDCP 接缝与已知限制见 **[docs/firmware.md](docs/firmware.md)**。
+日志口每 250 ms 一行状态（联调期 4 Hz）、台架命令清单、DDCP 接缝与已知限制见 **[docs/firmware.md](docs/firmware.md)**。
 
 > ⚠️ 命令台是 ASCII，与 DDCP「总线上只许 JSON」冲突；协议层接入时把
 > `AXK_CONSOLE_ENABLE` 置 0。

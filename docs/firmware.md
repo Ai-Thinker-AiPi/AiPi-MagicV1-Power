@@ -56,7 +56,7 @@
 | 任务 | 优先级 | 栈（字） | 周期 | 行为 |
 |---|---|---|---|---|
 | `pwr_bus` | 4 | 256 | 2 ms | 轮询分帧层，交付整行给已注册处理器 |
-| `pwr_status` | 3 | 384 | 1 s | `axk_power_current_read_all()` 后打印状态行、更新遥测快照 |
+| `pwr_status` | 3 | 384 | **250 ms** | `axk_power_current_read_all()` 后打印状态行、更新遥测快照、喂狗、打 DDCP 收发轨迹 |
 | idle | — | 256 | — | FreeRTOS 内核任务（`configUSE_TIMERS=0`，无 timer 任务） |
 
 堆 5 KB；关掉 timer 任务是为了给 `pwr_status` 的 `printf` 留栈空间——早期 256 字栈 + timer 任务
@@ -114,7 +114,7 @@ OK adc mA=118,0,0,0,0,0 exp=3mV in=6mV
 > ⚠️ 命令台输出是 **ASCII**，与 DDCP「插件总线只许出现 JSON」的强制约束冲突。
 > 仅台架用：协议层接入时把 `AXK_CONSOLE_ENABLE` 置 0（`User/axk_console.h`）。
 
-## 6. 日志口输出（USART1，1 s 一次）
+## 6. 日志口输出（USART1，250 ms 一次 ≈ 4 Hz；联调期用，约 45% 波特率占用）
 
 ```
 === AiPi-MagicV1 Power ===
