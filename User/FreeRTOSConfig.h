@@ -91,10 +91,10 @@
 #define configMTIMECMP_BASE_ADDRESS  ( 0 )
 
 #define configUSE_PREEMPTION			1
-#define configUSE_IDLE_HOOK				0
+#define configUSE_IDLE_HOOK				1
 #define configUSE_TICK_HOOK				0
 #define configCPU_CLOCK_HZ				SystemCoreClock
-#define configTICK_RATE_HZ				( ( TickType_t ) 500 )
+#define configTICK_RATE_HZ				( ( TickType_t ) 200 )   /* 低功耗：唤醒次数降到 200 Hz，仍远快于 250 ms 业务节拍 */
 #define configMAX_PRIORITIES			( 15 )
 #define configMINIMAL_STACK_SIZE		( ( unsigned short ) 128 ) /* Can be as low as 60 but some of the demo tasks that use this constant require it to be higher. */
 #define configTOTAL_HEAP_SIZE			( ( size_t ) ( 4608 ) )  /* CH32V203G6U6: 10 KB SRAM total */

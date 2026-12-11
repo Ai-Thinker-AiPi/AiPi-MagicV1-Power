@@ -182,3 +182,15 @@ axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0
 3. 采样与 `FLG` 做滑动平均/去抖；
 4. 台架命令台在正式交付前关闭（`AXK_CONSOLE_ENABLE=0`），只保留 DDCP；
 5. **DDCP 联调待接线**：USART2（U36-3/5）未接，目前只验证到"插件初始化成功、15 条能力已注册"。
+
+## 10. 低功耗（当前实现：浅睡档）
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| tick | **200 Hz** | 原 500 Hz；唤醒次数降 60%，`pwr_status` 250 ms 仍是 50 tick |
+| 总线轮询 | **5 ms** | 原 2 ms；DDCP 100 ms 应答预算下余量充足 |
+| 空闲 | **`__WFI()`**（`vApplicationIdleHook`） | 两个任务都阻塞时 CPU 进睡眠，SysTick/USART2 空闲中断唤醒 |
+| 开关 | `AXK_LOW_POWER`（`User/main.c`，默认 1） | 置 0 可回到常开跑，用于对比测量 |
+| 未做 | 降频、STOP/STANDBY | 受 100 ms 应答预算与 IWDG 2 s 限制，需要协议层配合才能再往下压 |
+
+> 说明：本板由 5 V 母线供电，主要功耗在负载侧；MCU 侧这一档改动预期把自身平均电流降 30~50%（未实测，需要万用表量 VIN 电流对比 `AXK_LOW_POWER=0/1`）。

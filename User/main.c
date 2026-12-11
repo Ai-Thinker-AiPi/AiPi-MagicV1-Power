@@ -26,7 +26,9 @@
 #define AXK_TASK_STATUS_STACK   320U    /**< 状态任务栈（字）；实测用 186 字 */
 #define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
 #define AXK_TASK_BUS_STACK      512U    /**< 总线任务栈（字）；DDCP tools/list 路径实测会超出 256 字 */
-#define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
+#define AXK_TASK_BUS_POLL_MS    5U      /**< 总线轮询周期（ms），1 tick @200Hz；DDCP 100 ms 预算下余量充足 */
+/** @brief 1 = 空闲时进 WFI 省电；0 = 保持常开跑（对比测量用） */
+#define AXK_LOW_POWER          1U
 #define AXK_PLUG_SELFTEST      0U      /**< 1 = 插拔自测（上台架验证用，量产必须 0） */
 #define AXK_STATUS_PERIOD_MS    250U    /**< 状态上报周期（ms），联调期 4 Hz；单行约 47 B，115200 下约占 1.6% 带宽 */
 
@@ -139,6 +141,20 @@ static void axk_task_bus(void *param)
         axk_power_ddcp_service();               /* 有挂起的事件就发一条 */
         vTaskDelay(pdMS_TO_TICKS(AXK_TASK_BUS_POLL_MS));
     }
+}
+
+/**
+ * @brief 空闲钩子：没有任务可跑时让 CPU 进 WFI
+ *
+ * @return void
+ * @note  SysTick（200 Hz）或 USART2 空闲中断会把 CPU 唤醒；
+ *        这是"不降频"前提下最省事的一档省电，AXK_LOW_POWER=0 可回到常开跑
+ */
+void vApplicationIdleHook(void)
+{
+#if (AXK_LOW_POWER != 0U)
+    __asm volatile("wfi");                  /* 等下一个中断；最坏 5 ms 醒一次 */
+#endif
 }
 
 /**
