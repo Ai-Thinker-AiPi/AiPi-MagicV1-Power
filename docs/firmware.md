@@ -131,7 +131,7 @@ Offset : CH1=6mV CH2=6mV CH3=6mV CH4=6mV CH5=7mV CH6=6mV
 
 ## 7. DDCP 接缝（纯待办，暂不排期）
 
-> **2026-12-11 同步**：`third_party/ddcp` 已更新到 v1.2（含插件参考实现 `axk_ddcp_plugin.c`）。
+> **2026-12-11 同步**：`third_party/ddcp` 已更新到 v1.4.0（多插件共总线；错误码区间 -32001..-32099）。
 > 可直接复用的接口：`axk_ddcp_plugin_init/feed/send_event`（零分配、不依赖 RTOS），
 > 能力表 `{plugin_id, cap_id, alias(≤23B), exec(in,out)}` 上限 16 条。
 > 移植只需两个回调：喂字节（我们的 USART2 接收）+ 发送整行（`axk_ddcp_line_write`）。

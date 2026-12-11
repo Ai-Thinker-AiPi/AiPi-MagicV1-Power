@@ -50,10 +50,10 @@ static int16_t axk_ddcp_clamp_i16(int32_t value)
 static int32_t axk_ddcp_set_ch(uint8_t idx, int16_t in, int16_t *out)
 {
     if ((in != 0) && (in != 1)) {
-        return AXK_ERROR;
+        return AXK_DDCP_E_APP_RANGE;        /* 合法请求但值越界：-32002 */
     }
     if (axk_power_ch_set(idx, (uint8_t)in) != AXK_OK) {
-        return AXK_ERROR;
+        return AXK_DDCP_E_APP_FAULT;        /* 驱动未初始化：-32005 */
     }
 
     *out = (int16_t)axk_power_ch_get_mask();
@@ -157,7 +157,7 @@ static int32_t axk_cap_read(int16_t in, int16_t *out)
         return AXK_OK;
     }
 
-    return AXK_ERROR;
+    return AXK_DDCP_E_APP_RANGE;            /* read 的索引只接受 0~7 */
 }
 
 /**
@@ -170,10 +170,10 @@ static int32_t axk_cap_read(int16_t in, int16_t *out)
 static int32_t axk_cap_mask(int16_t in, int16_t *out)
 {
     if ((in < 0) || (in > 63)) {
-        return AXK_ERROR;
+        return AXK_DDCP_E_APP_RANGE;
     }
     if (axk_power_ch_set_mask((uint32_t)in) != AXK_OK) {
-        return AXK_ERROR;
+        return AXK_DDCP_E_APP_FAULT;
     }
 
     *out = (int16_t)axk_power_ch_get_mask();
