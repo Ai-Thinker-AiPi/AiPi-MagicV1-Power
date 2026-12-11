@@ -109,10 +109,11 @@
 | 模拟输入 | 8 | PA0、PA1、PA4、PA5、PA6、PA7、PB0(复用)、PB1 |
 | 串口输出 | 2 | PA2（USART2_TX）、PA9（USART1_TX/LOG） |
 | 调试 | 2 | PA13、PA14 |
-| 系统 | 7 | BOOT0、PD0、PD1、NRST、VDDA、VDD、VSS×2 |
+| 系统 | 8 | BOOT0/PB8、PD0、PD1、NRST、VDDA、VDD、VSS（16）、VSS/EP（29） |
 
 **占用率 100%**：除 BOOT0/PB8（固定下拉）外已无空闲 GPIO；新增功能必须置换现有功能。
-GPIO 总数 24（手册 G6U6 档位）：PA0–PA7、PA9–PA15、PB0/PB1、PB3–PB8、PD0/PD1（PIN 19 的 PA10/PA11 共用同一焊盘，见 §六-③）。
+手册标称 G6U6 档位 24 个 GPIO，本封装中 PA10 与 PA11 共用脚 19 一个焊盘（USB1_DM，见 §六-③），
+因此可用 GPIO 焊盘数正好 24：PA0–PA7、PA9–PA15（其中 PA10/PA11 合一）、PB0/PB1、PB3–PB8、PD0/PD1。
 
 ---
 
