@@ -26,6 +26,11 @@
 
 static axk_ddcp_plugin_t s_axk_ddcp_plugin;     /**< 插件实例 */
 
+static uint8_t           s_axk_plugged;         /**< 插拔位图：1 = 该路有设备接入 */
+static uint8_t           s_axk_plug_quiet[AXK_BOARD_CH_NUM];  /**< 连续低于拔出阈值的采样次数（去抖） */
+static volatile uint8_t  s_axk_evt_mask;        /**< 待上报事件位图 */
+static volatile int16_t  s_axk_evt_val[AXK_BOARD_CH_NUM];  /**< 待上报事件值 */
+
 /** @brief 联调日志：最近一条收/发报文的截断副本（printf 只允许状态任务调用） */
 #define AXK_DDCP_TRACE_LEN  96U
 static char s_axk_tr_rx[AXK_DDCP_TRACE_LEN + 1U];
@@ -188,8 +193,12 @@ static int32_t axk_cap_read(int16_t in, int16_t *out)
         *out = axk_ddcp_clamp_i16((int32_t)g_axk_telemetry.exp_input_mv);
         return AXK_OK;
     }
+    if (in == 8) {
+        *out = (int16_t)axk_power_ddcp_plugged();   /* 六路插拔位图 */
+        return AXK_OK;
+    }
 
-    return AXK_DDCP_E_APP_RANGE;            /* read 的索引只接受 0~7 */
+    return AXK_DDCP_E_APP_RANGE;            /* read 的索引只接受 0~8 */
 }
 
 /**
@@ -243,6 +252,7 @@ static int32_t axk_power_ddcp_write(void *ctx, const uint8_t *buf, uint16_t len)
     (void)ctx;
 
     axk_ddcp_trace_rec(s_axk_tr_tx, &s_axk_tr_tx_len, (const char *)buf, len);
+    s_axk_tr_seq++;                      /* 主动上报（事件）也要触发一次打印 */
 
     if (axk_ddcp_line_write((const char *)buf, len) != AXK_OK) {
         return -1;
@@ -265,6 +275,9 @@ static int32_t axk_power_ddcp_write(void *ctx, const uint8_t *buf, uint16_t len)
  */
 static void axk_power_ddcp_on_line(const char *line, uint16_t len)
 {
+    if (len == 0U) {
+        return;                             /* 空行不记录，避免日志噪音 */
+    }
     axk_ddcp_trace_rec(s_axk_tr_rx, &s_axk_tr_rx_len, line, len);
     s_axk_tr_seq++;
 
@@ -347,6 +360,90 @@ void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
     if (ready != NULL) {
         *ready = s_axk_ddcp_plugin.initialized;
     }
+}
+
+/**
+ * @brief 检测插拔边沿并挂起事件
+ *
+ * @param[in] *ma 六路电流 mA 数组，不可为空
+ * @return void
+ * @note 门限带滞回：>7 mA 判接入、<5 mA 判拔出，避免临界值抖动刷事件
+ */
+void axk_power_ddcp_poll_plugs(const int32_t *ma)
+{
+    uint8_t ch;
+    uint8_t bit;
+
+    if (ma == NULL) {
+        return;
+    }
+
+    taskENTER_CRITICAL();
+    for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
+        bit = (uint8_t)(1U << ch);
+
+        if (ma[ch] > (int32_t)AXK_PLUG_ON_MA) {
+            /* 超过门限立刻判为接入并上报（不做延迟） */
+            s_axk_plug_quiet[ch] = 0U;
+            if ((s_axk_plugged & bit) == 0U) {
+                s_axk_plugged |= bit;
+                s_axk_evt_val[ch] = 1;
+                s_axk_evt_mask |= bit;
+            }
+        } else if ((s_axk_plugged & bit) != 0U) {
+            /* 已接入：连续 AXK_PLUG_QUIET 次低于 OFF 门限才判为拔出 */
+            if (s_axk_plug_quiet[ch] < AXK_PLUG_QUIET) {
+                s_axk_plug_quiet[ch]++;
+            }
+            if (s_axk_plug_quiet[ch] >= AXK_PLUG_QUIET) {
+                s_axk_plug_quiet[ch] = 0U;
+                s_axk_plugged &= (uint8_t)~bit;
+                s_axk_evt_val[ch] = 0;
+                s_axk_evt_mask |= bit;
+            }
+        } else {
+            s_axk_plug_quiet[ch] = 0U;
+        }
+    }
+    taskEXIT_CRITICAL();
+}
+
+/**
+ * @brief 把挂起的事件发出去（总线任务每轮调用，一次一条）
+ *
+ * @return void
+ * @note 插件实例由总线任务独占，事件不能从状态任务直接发（会与解析共用同一块行缓冲）
+ */
+void axk_power_ddcp_service(void)
+{
+    uint8_t ch;
+    uint8_t bit;
+
+    if (s_axk_evt_mask == 0U) {
+        return;
+    }
+
+    for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
+        bit = (uint8_t)(1U << ch);
+        if ((s_axk_evt_mask & bit) != 0U) {
+            taskENTER_CRITICAL();
+            s_axk_evt_mask &= (uint8_t)~bit;
+            taskEXIT_CRITICAL();
+            (void)axk_ddcp_plugin_send_event(&s_axk_ddcp_plugin, AXK_DDCP_PLUGIN_ID,
+                                             (uint8_t)(ch + 1U), s_axk_evt_val[ch]);
+            return;
+        }
+    }
+}
+
+/**
+ * @brief 读取六路插拔位图
+ *
+ * @return uint8_t bit0..bit5 = CH1..CH6，1 = 有设备接入
+ */
+uint8_t axk_power_ddcp_plugged(void)
+{
+    return s_axk_plugged;
 }
 
 /**

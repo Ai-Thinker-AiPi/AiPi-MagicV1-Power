@@ -27,6 +27,7 @@
 #define AXK_TASK_BUS_PRIO       4U      /**< 总线任务优先级 */
 #define AXK_TASK_BUS_STACK      512U    /**< 总线任务栈（字）；DDCP tools/list 路径实测会超出 256 字 */
 #define AXK_TASK_BUS_POLL_MS    2U      /**< 总线轮询周期（ms），1 tick @500Hz */
+#define AXK_PLUG_SELFTEST      0U      /**< 1 = 插拔自测（上台架验证用，量产必须 0） */
 #define AXK_STATUS_PERIOD_MS    250U    /**< 状态上报周期（ms），联调期 4 Hz；单行 ~130 B，115200 下约占 5% 带宽 */
 
 axk_power_current_t g_axk_telemetry;      /**< 最近一次采样（供 SWD 观察） */
@@ -64,6 +65,16 @@ static void axk_task_status(void *param)
         if (axk_power_current_read_all(&cur) == AXK_OK) {
             g_axk_telemetry = cur;
             g_axk_telemetry_cnt++;
+            axk_power_ddcp_poll_plugs(cur.ma);      /* >7 mA 判为有设备接入，挂起事件 */
+#if (AXK_PLUG_SELFTEST != 0U)
+        /* 临时自测：第 4 拍开 CH1、第 12 拍关 CH1，用来验证插拔事件链路 */
+        if (s_axk_status_cnt == 4U) {
+            (void)axk_power_ch_set(0U, 1U);
+        } else if (s_axk_status_cnt == 12U) {
+            (void)axk_power_ch_set(0U, 0U);
+        }
+#endif
+
             /* 紧凑格式（字段含义见启动横幅的日志图例），一行约 50 字节 */
             printf("[PWR] m=%02X f=%u I=%d,%d,%d,%d,%d,%d e=%u/%u d=%u/%u/%u r=%u%s\r\n",
                    (unsigned)axk_power_ch_get_mask(),
@@ -103,6 +114,7 @@ static void axk_task_bus(void *param)
 
     for (;;) {
         axk_ddcp_line_poll();
+        axk_power_ddcp_service();               /* 有挂起的事件就发一条 */
         vTaskDelay(pdMS_TO_TICKS(AXK_TASK_BUS_POLL_MS));
     }
 }
