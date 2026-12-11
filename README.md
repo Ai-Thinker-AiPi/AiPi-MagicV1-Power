@@ -106,7 +106,7 @@ Startup/             startup_ch32v20x_D6.S
 Ld/Link.ld           链接脚本（32K Flash / 10K RAM）
 Debug/               printf 重定向到 USART1（PA9）
 FreeRTOS/            FreeRTOS Kernel V10.4.6 + RISC-V 移植层 + heap_4
-third_party/ddcp/    DDCP 协议子模块（当前仓库为空，协议层待接入）
+third_party/ddcp/    DDCP 协议子模块（纯待办：仓库为空，协议层未接入）
 tools/toolchain/     RISC-V 工具链子模块
 docs/                硬件与固件文档
 ```
@@ -124,7 +124,7 @@ docs/                硬件与固件文档
 | 故障回读 | ✅ | U13 `FLG` 低有效已反相，状态行每秒上报 |
 | 插件总线分帧 | ✅ | USART2 115200，`\n` 成行，≤512 B，~6 ms 半行丢弃 |
 | 台架命令台 | ✅ | `help / stat / ch / mask / adc / cal`，ASCII（仅台架） |
-| DDCP 协议层 | ⬜ | 子模块 `third_party/ddcp` 待填充，接缝 `axk_ddcp_line_set_handler()` |
+| DDCP 协议层 | 🅿️ 纯待办 | 子模块 `third_party/ddcp` 为空，暂不排期；接缝 `axk_ddcp_line_set_handler()` 已就位 |
 
 日志口每秒一行状态、台架命令清单、DDCP 接缝与已知限制见 **[docs/firmware.md](docs/firmware.md)**。
 
@@ -161,7 +161,7 @@ SWD（PA13/PA14）烧录，需 WCH-Link/WCH-LinkE 类调试器。**注意**：�
 | 硬件文档（GPIO 分配、构建说明） | ✅ |
 | 固件工程（可编译、可烧录结构） | ✅ |
 | 板级功能（通道/采样/门控/故障） | ✅ 已实现，待在板验证 |
-| DDCP 协议层 | ⬜ 待 `third_party/ddcp` 子模块填充后接入 |
+| DDCP 协议层 | 🅿️ 纯待办，暂不排期（分帧层已就绪） |
 | 烧录流程 | ⬜ 待调试器方案确定 |
 
 ## 9. 相关仓库与文档

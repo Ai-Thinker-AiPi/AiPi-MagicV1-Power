@@ -99,7 +99,9 @@ Offset : CH1=4mV CH2=3mV CH3=5mV CH4=4mV CH5=3mV CH6=4mV
 [PWR] mask=0x01 flg=0 drop=0 | CH1=  118mA CH2=    0mA CH3=    0mA CH4=    0mA CH5=    0mA CH6=    0mA | EXP=   3mV in=    6mV
 ```
 
-## 7. DDCP 接缝
+## 7. DDCP 接缝（纯待办，暂不排期）
+
+> 现状：DDCP 只作待办登记，不投入开发。总线分帧层 `axk_ddcp_line` 已完成并在跑（台架命令台挂在上面），协议语义等 `third_party/ddcp` 子模块有内容后再接。
 
 分帧层按 DDCP 物理层实现，协议语义留给 `third_party/ddcp` 子模块：
 
@@ -125,7 +127,7 @@ axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0
 
 ## 9. 待办
 
-1. 接入 DDCP 协议层，按通道/电流/外部 ADC 定义工具表与 `plugin_id.cap_id`；
+1. （纯待办，不排期）接入 DDCP 协议层，按通道/电流/外部 ADC 定义工具表与 `plugin_id.cap_id`；
 2. 若需要过流保护：改成 10~50 ms 周期采样 + 阈值去抖，触发后关通道并上报事件（≤10 Hz）；
 3. 采样与 `FLG` 做滑动平均/去抖；
 4. 台架命令台在协议层接入后关闭。
