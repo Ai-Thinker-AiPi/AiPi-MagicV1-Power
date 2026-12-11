@@ -117,3 +117,15 @@ tools/toolchain/bin/riscv-none-elf-gdb build/AiPi-MagicV1-Power.elf \
 | `WCH-Link failed to connect with riscvchip` | 目标未上电 / SWD 没接 / SWDIO-SWCLK 反 / NRST 被拉死 | 先给板子上电并量 3V3；核对 SWDIO↔SWDIO、SWCLK↔SWCLK、GND 共地；必要时接 NRST |
 | `lsusb` 里看不到 `1a86:8010` | WCH-LinkE 没映射进 WSL | Windows 侧 `usbipd list` → `usbipd attach --wsl` |
 | 能识别适配器但连不上、降速仍失败 | 芯片在低功耗/复位被外部保持，或线太长 | `OPENOCD_SPEED=500`；缩短 SWD 线；检查 R21/C15 复位电路 |
+| 烧录/校验失败、读不出 Flash | 芯片开启了读保护（代码保护） | 先解除读保护（WCH-LinkUtility 或 ISP 工具，**会全片擦除**），再烧录 |
+
+**日志口（可选，USART1 / PA9 / 115200 8N1）**
+
+接法：板子 PA9（LOG_TXD）→ WCH-Link 的 **RX** 针，Link GND ↔ 板 GND。
+若读到「字节数随设定波特率线性增长、内容无结构」，基本可判定 **RX 悬空**（Link 在按自身波特率对噪声分帧），先查是否接到了 Link 的 TX 针或飞线没通。Link 本体可回环自检：
+
+```bash
+# 短接 Link 的 TX 与 RX 两根针后执行，应回显 LOOPBACK
+stty -F /dev/ttyACM0 115200 raw -echo
+(printf 'LOOPBACK' > /dev/ttyACM0 & timeout 1 cat /dev/ttyACM0)
+```
