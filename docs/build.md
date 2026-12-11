@@ -83,10 +83,37 @@ RAM:  .data 156 + .bss 7348 + .stack 2048 = 9552 B / 10240 B (93%)
 
 余量约 0.7 KB，加功能时优先考虑：减堆、缩短任务栈、或把 512 B 行缓冲改成按需分配。
 
-## 5. 烧录与调试（待定）
+## 5. 烧录与调试（WCH-LinkE + OpenOCD）
 
-板子用 SWD（PA13/PA14）烧录，需要 WCH-Link/WCH-LinkE 一类的调试器。
+**硬件**：SWD 已引出到板上焊盘（SWDIO/PA13、SWCLK/PA14、GND，必要时 NRST）。
+WCH-LinkE 已映射进 WSL：`lsusb` 可见 `1a86:8010 QinHeng Electronics WCH-Link`。
+WSL 里装的是 **WCH 定制版 OpenOCD**（带 `wlinke` 适配器、`sdi` 传输和 `wch_riscv` flash 驱动），
+目标脚本用 `target/wch-riscv.cfg`。
 
-⚠️ 原理图当前 `SWDIO`/`SWCLK` 只有网络标号，没有排针或测试点（见
-[gpio-allocation.md §六-④](gpio-allocation.md)）；首版烧录前要先确认板上有 SWD 测试盘，或用
-WCH-Link 的 SWD 探针接触 QFN 焊盘。烧录命令待调试器方案确定后补。
+**烧录**：
+
+```bash
+cmake --build build -j                       # 先出 elf
+tools/flash.sh                               # 默认烧 build/AiPi-MagicV1-Power.elf
+tools/flash.sh path/to/other.elf             # 指定固件
+OPENOCD_SPEED=500 tools/flash.sh             # 信号不好时降速（默认 2000 kHz）
+cmake --build build --target flash           # 与上面等价
+```
+
+脚本做的事：`program <elf> verify reset exit` —— 烧写、逐段校验、复位运行。
+
+**调试**：
+
+```bash
+tools/gdbserver.sh &                         # OpenOCD 监听 :3333（reset halt）
+tools/toolchain/bin/riscv-none-elf-gdb build/AiPi-MagicV1-Power.elf \
+    -ex "target remote :3333" -ex "load" -ex "b main" -ex "c"
+```
+
+**排错**（实测过一次）：
+
+| 现象 | 原因 | 处置 |
+|---|---|---|
+| `WCH-Link failed to connect with riscvchip` | 目标未上电 / SWD 没接 / SWDIO-SWCLK 反 / NRST 被拉死 | 先给板子上电并量 3V3；核对 SWDIO↔SWDIO、SWCLK↔SWCLK、GND 共地；必要时接 NRST |
+| `lsusb` 里看不到 `1a86:8010` | WCH-LinkE 没映射进 WSL | Windows 侧 `usbipd list` → `usbipd attach --wsl` |
+| 能识别适配器但连不上、降速仍失败 | 芯片在低功耗/复位被外部保持，或线太长 | `OPENOCD_SPEED=500`；缩短 SWD 线；检查 R21/C15 复位电路 |

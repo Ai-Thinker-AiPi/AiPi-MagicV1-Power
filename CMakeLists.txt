@@ -157,3 +157,23 @@ add_custom_command(TARGET "${TARGET_ARTIFACT}" POST_BUILD
     BYPRODUCTS "${PROJECT_NAME}.hex" "${PROJECT_NAME}.bin" "${PROJECT_NAME}.lst"
     VERBATIM
 )
+
+# ---------------------------------------------------------------------------
+# 烧录 / 调试（WCH-LinkE + WCH 定制版 OpenOCD）
+# ---------------------------------------------------------------------------
+find_program(OPENOCD_BIN openocd)
+if(OPENOCD_BIN)
+    add_custom_target(flash
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/flash.sh" "$<TARGET_FILE:${TARGET_ARTIFACT}>"
+        DEPENDS "${TARGET_ARTIFACT}"
+        USES_TERMINAL
+        COMMENT "Flash ${PROJECT_NAME} via WCH-LinkE")
+
+    add_custom_target(gdbserver
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/gdbserver.sh"
+        DEPENDS "${TARGET_ARTIFACT}"
+        USES_TERMINAL
+        COMMENT "OpenOCD GDB server on :3333")
+else()
+    message(STATUS "openocd not found: 'flash' / 'gdbserver' targets disabled")
+endif()

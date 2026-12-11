@@ -148,11 +148,20 @@ cmake --build build -j
 `tools/toolchain` 引入（<https://github.com/Ai-Thinker-AIoT/Ai-Thinker-WCH-Toolchain.git>）。
 详细说明、与上游模板的差异（ISA、链接脚本、堆大小）与 RAM 预算见 **[docs/build.md](docs/build.md)**。
 
-## 7. 烧录与调试（待定）
+## 7. 烧录与调试
 
-SWD（PA13/PA14）烧录，需 WCH-Link/WCH-LinkE 类调试器。**注意**：原理图上 `SWDIO`/`SWCLK` 目前只有
-网络标号、未接排针或测试点（[gpio-allocation.md §六-④](docs/gpio-allocation.md)），首版烧录前需确认
-板上是否有 SWD 测试盘。串口日志走 USART1 / PA9 / 115200。
+SWD 已引出（板上焊盘，SWDIO/PA13、SWCLK/PA14、GND），WCH-LinkE 已映射进 WSL，用 WCH 定制版
+OpenOCD 烧录/调试：
+
+```bash
+cmake --build build -j              # 出 elf
+tools/flash.sh                      # 烧录 build/AiPi-MagicV1-Power.elf（校验 + 复位）
+tools/gdbserver.sh &                # OpenOCD GDB server，:3333
+```
+
+排错与完整命令见 [docs/build.md §5](docs/build.md)。串口日志走 USART1 / PA9 / 115200（只输出）。
+
+> 原理图网表里 `SWDIO`/`SWCLK` 仍只有网络标号（板上是焊盘、无排针符号），改图时补个排针符号更清晰。
 
 ## 8. 仓库状态
 
@@ -162,7 +171,7 @@ SWD（PA13/PA14）烧录，需 WCH-Link/WCH-LinkE 类调试器。**注意**：�
 | 固件工程（可编译、可烧录结构） | ✅ |
 | 板级功能（通道/采样/门控/故障） | ✅ 已实现，待在板验证 |
 | DDCP 协议层 | 🅿️ 纯待办，暂不排期（分帧层已就绪） |
-| 烧录流程 | ⬜ 待调试器方案确定 |
+| 烧录流程 | ✅ WCH-LinkE + OpenOCD（`tools/flash.sh`） |
 
 ## 9. 相关仓库与文档
 
