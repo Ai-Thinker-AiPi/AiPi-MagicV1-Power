@@ -14,7 +14,9 @@
 #include "axk_board.h"
 
 #define AXK_DDCP_LINE_MAX       512U    /**< 单行上限（不含 '\n'），超限整行丢弃 */
-#define AXK_DDCP_IDLE_POLLS     3U      /**< 连续多少次轮询无新字节判定半行（约 6 ms） */
+/** @brief 半行超时（ms）：距最后一个字节超过该时长即丢弃，并锁存到下一个换行
+ *  @note  按时间而非轮询次数计；轮询会被应答发送阻塞，次数口径会漂移 */
+#define AXK_DDCP_IDLE_MS        20U
 
 /**
  * @brief 整行回调

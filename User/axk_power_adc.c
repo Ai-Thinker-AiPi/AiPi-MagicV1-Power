@@ -67,7 +67,7 @@ static int32_t axk_adc_convert_raw(uint8_t adc_channel, uint16_t *raw)
  * @return int32_t 操作状态
  *              - AXK_OK: 初始化成功
  *              - AXK_ERR_TIMEOUT: 自校准超时
- * @note  ADC 时钟取 PCLK2/8（144 MHz 主频 → PCLK2 72 MHz → ADC 9 MHz），单次软件触发；
+ * @note  ADC 时钟取 PCLK2/8（120 MHz 主频 → PCLK2 60 MHz → ADC 7.5 MHz），单次软件触发；
  *        外部 ADC 门控（PB0）初始化为关断
  */
 int32_t axk_power_adc_init(void)
@@ -79,7 +79,7 @@ int32_t axk_power_adc_init(void)
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB | RCC_APB2Periph_ADC1, ENABLE);
 
-    /* ADC 时钟不得超过 14 MHz：96 MHz / 8 = 12 MHz */
+    /* ADC 时钟不得超过 14 MHz：120 MHz / 2 / 8 = 7.5 MHz */
     RCC_ADCCLKConfig(RCC_PCLK2_Div8);
 
     /* 模拟输入脚 */

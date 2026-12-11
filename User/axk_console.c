@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include "axk_console.h"
 #include "axk_ddcp_line.h"
 #include "axk_power_ch.h"
@@ -175,7 +178,11 @@ static void axk_console_set_mask(const char *mask_text)
 static void axk_console_read_current(void)
 {
     /* 只读状态任务的快照：命令台与状态任务并发驱动 ADC1 会串道（评审 P2） */
-    axk_power_current_t cur = g_axk_telemetry;
+    axk_power_current_t cur;
+
+    taskENTER_CRITICAL();
+    cur = g_axk_telemetry;          /* 54 B 整体拷贝，必须原子，避免半新半旧 */
+    taskEXIT_CRITICAL();
 
     if (g_axk_telemetry_cnt == 0UL) {
         (void)axk_ddcp_line_write_line("ERR current not ready");
@@ -196,29 +203,14 @@ static void axk_console_read_current(void)
  */
 static void axk_console_calibrate(void)
 {
-    uint16_t offset = 0U;
-    int32_t  ret;
-    uint8_t  ch;
-
     if (axk_power_ch_get_mask() != 0UL) {
         (void)axk_ddcp_line_write_line("ERR need mask=0");
         return;
     }
 
-    ret = axk_power_current_calibrate();
-    if (ret != AXK_OK) {
-        (void)axk_ddcp_line_write_line("ERR cal");
-        return;
-    }
-
-    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK cal");
-    for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
-        if (axk_power_current_get_offset(ch, &offset) == AXK_OK) {
-            (void)snprintf(s_axk_out + strlen(s_axk_out), sizeof(s_axk_out) - strlen(s_axk_out),
-                           " %u", (unsigned)offset);
-        }
-    }
-    (void)axk_ddcp_line_write_line(s_axk_out);
+    /* ADC1 只能有一个所有者：这里只挂请求，由状态任务在采样间隙执行（评审 🔴 P0） */
+    axk_power_current_cal_request();
+    (void)axk_ddcp_line_write_line("OK cal pending");
 }
 
 /**

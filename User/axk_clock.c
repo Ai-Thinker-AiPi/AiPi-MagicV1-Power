@@ -1,6 +1,6 @@
 /**
  * @file    axk_clock.c
- * @brief   系统时钟初始化实现（HSE 优先，144 MHz）
+ * @brief   系统时钟初始化实现（HSE 优先，120 MHz）
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
  */
@@ -85,7 +85,7 @@ static int32_t axk_clock_set_pll(int use_hse)
     if (use_hse != 0) {
         cfgr |= (RCC_PLLSRC_HSE | RCC_PLLXTPRE_HSE | RCC_PLLMULL15);
     } else {
-        /* HSI 不分频（8 MHz）后 x18 */
+        /* HSI 不分频（8 MHz）后 x15 */
         EXTEN->EXTEN_CTR |= EXTEN_PLL_HSI_PRE;
         cfgr |= RCC_PLLMULL15;
     }
@@ -117,7 +117,7 @@ static int32_t axk_clock_set_pll(int use_hse)
  *              - AXK_CLOCK_SRC_HSI: 晶振未起振，PLL 取自内部 RC
  *              - AXK_ERR_TIMEOUT: PLL 未能锁定（不应发生，属严重异常）
  * @note  分频：AHB = 120 MHz、APB2 = 60 MHz、APB1 = 60 MHz；
- *        APB2 取 /2 是为了让 ADC 时钟 = 72/8 = 9 MHz（器件上限 14 MHz）。
+ *        APB2 取 /2 是为了让 ADC 时钟 = 72/8 = 7.5 MHz（器件上限 14 MHz）。
  *        必须在 FreeRTOS 调度器启动前调用
  */
 int32_t axk_clock_init(void)
@@ -130,7 +130,7 @@ int32_t axk_clock_init(void)
     RCC->CTLR |= RCC_HSEON;
     hse_ok = axk_clock_wait_hse(wait_loops);
 
-    /* 2) 起振成功用 HSE，否则用 HSI（两者都是 8 MHz x18 = 144 MHz） */
+    /* 2) 起振成功用 HSE，否则用 HSI（两者都是 8 MHz x15 = 120 MHz） */
     if (hse_ok != 0U) {
         ret = axk_clock_set_pll(1);
         if (ret == AXK_OK) {

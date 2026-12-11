@@ -14,6 +14,9 @@
 
 #define AXK_CURRENT_CH_NUM      AXK_BOARD_CH_NUM    /**< 电流通道数 */
 #define AXK_CURRENT_AVG_CNT     4U                  /**< 常规读取的算术平均次数 */
+/** @brief 零漂合理性上限（mV）：超过判定为"带载校准"，拒绝写入 */
+#define AXK_CURRENT_CAL_MAX_MV  50U
+
 #define AXK_CURRENT_CAL_CNT     8U                  /**< 零漂校准的算术平均次数 */
 
 
@@ -94,5 +97,20 @@ int32_t axk_power_current_get_offset(uint8_t ch, uint16_t *mv);
 /* 遥测快照：由状态任务写，命令台 / SWD 只读，避免多任务并发驱动 ADC1 */
 extern axk_power_current_t g_axk_telemetry;
 extern volatile uint32_t   g_axk_telemetry_cnt;
+
+/**
+ * @brief 请求执行一次零漂校准（任意上下文可调用，只置位不采样）
+ *
+ * @return void
+ * @note ADC1 只能有一个所有者：请求由状态任务在采样间隙执行
+ */
+void axk_power_current_cal_request(void);
+
+/**
+ * @brief 取走校准请求（状态任务调用）
+ *
+ * @return uint8_t 1 = 有待执行请求，0 = 无
+ */
+uint8_t axk_power_current_cal_take(void);
 
 #endif /* AXK_POWER_CURRENT_H */

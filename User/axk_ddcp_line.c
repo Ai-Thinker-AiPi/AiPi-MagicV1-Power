@@ -64,6 +64,9 @@ static void axk_ddcp_line_commit(void)
  */
 static void axk_ddcp_line_drop_start(void)
 {
+    if (s_axk_rdy_flag != 0U) {
+        return;                         /* 已就绪的整行不算半行 */
+    }
     s_axk_rx_len   = 0U;
     s_axk_overflow = 0U;
     s_axk_dropping = 1U;
@@ -140,6 +143,10 @@ int32_t axk_ddcp_line_init(void)
  */
 int32_t axk_ddcp_line_set_handler(axk_ddcp_line_handler_t handler)
 {
+    if ((s_axk_handler != NULL) && (s_axk_handler != handler)) {
+        return AXK_ERR_STATE;       /* 已注册别的处理器：拒绝静默顶掉（例如顶掉 DDCP） */
+    }
+
     s_axk_handler = handler;
 
     return AXK_OK;
@@ -277,12 +284,12 @@ int32_t axk_ddcp_line_write_line(const char *text)
  *
  * @return void
  * @note  必须在任务上下文按固定周期调用（当前 2 ms 一次）；不要在中断里调用。
- *        连续 AXK_DDCP_IDLE_POLLS 次轮询没有新字节时，进入丢弃锁存（直到下一个 '\n'）
+ *        距最后一个字节超过 AXK_DDCP_IDLE_MS 没有新字节时，进入丢弃锁存（直到下一个 '\n'）
  */
 void axk_ddcp_line_poll(void)
 {
-    static uint32_t last_seq;
-    static uint8_t  idle_polls;
+    static uint32_t   last_seq;
+    static TickType_t last_rx_tick;
     uint32_t        seq = s_axk_rx_seq;
 
     if (s_axk_rdy_flag != 0U) {
@@ -297,24 +304,20 @@ void axk_ddcp_line_poll(void)
     }
 
     if (seq != last_seq) {
-        last_seq = seq;
-        idle_polls = 0U;
+        last_seq     = seq;
+        last_rx_tick = xTaskGetTickCount();
         return;
     }
 
-    /* 无新字节：累计空闲轮询次数，达到门限则丢弃半行并锁存到下一个换行 */
-    if (s_axk_rx_len > 0U) {
-        if (idle_polls < AXK_DDCP_IDLE_POLLS) {
-            idle_polls++;
-        }
-        if (idle_polls >= AXK_DDCP_IDLE_POLLS) {
-            taskENTER_CRITICAL();
+    /* 无新字节且静默超时：丢弃半行并锁存到下一个换行。
+     * 判定与丢弃同一临界区，避免 ISR 恰在此刻提交整行之后被误锁存。 */
+    if ((xTaskGetTickCount() - last_rx_tick) >= pdMS_TO_TICKS(AXK_DDCP_IDLE_MS)) {
+        taskENTER_CRITICAL();
+        if ((s_axk_rx_len > 0U) && (s_axk_rdy_flag == 0U)) {
             axk_ddcp_line_drop_start();
-            taskEXIT_CRITICAL();
-            idle_polls = 0U;
         }
-    } else {
-        idle_polls = 0U;
+        taskEXIT_CRITICAL();
+        last_rx_tick = xTaskGetTickCount();
     }
 }
 

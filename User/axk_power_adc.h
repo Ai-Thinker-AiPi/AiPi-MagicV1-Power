@@ -21,7 +21,7 @@
  * @return int32_t 操作状态
  *              - AXK_OK: 初始化成功
  *              - AXK_ERR_TIMEOUT: 自校准超时
- * @note  ADC 时钟取 PCLK2/8（96 MHz 主频下为 12 MHz），单次软件触发、非扫描模式；
+ * @note  ADC 时钟取 PCLK2/8（120 MHz 主频下为 7.5 MHz），单次软件触发、非扫描模式；
  *        外部 ADC 门控（PB0）初始化为关断
  */
 int32_t axk_power_adc_init(void);

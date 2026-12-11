@@ -133,7 +133,7 @@ USART1 日志每 250 ms 一行（联调期 4 Hz，约占 5% 波特率带宽）�
 sudo python3 tools/ddcp_client.py --port /dev/ttyACM0          # 只写 0，安全
 sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 会真的拉高通道
 ```
-脚本会跑：`initialize → notifications/initialized → tools/list → ping → 15 条 tools/call → 负例`，
+脚本会跑：`initialize → notifications/initialized → tools/list → ping → 8 条 tools/call → 负例`，
 逐条打印应答；它同时是 BL618 侧驱动的参考实现。
 
 **方式 B：BL618DG 驱动**
@@ -160,4 +160,4 @@ sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 会真的�
 | ① | 台架命令台仍在同一总线 | 过渡期并存：`{` 开头走 DDCP，其余走 ASCII 命令；量产前 `AXK_CONSOLE_ENABLE=0` |
 | ② | 电流是 250 ms 快照 | `read 0~5` 返回最近一次采样的值（非即时）；要更快需改采样周期 + 事件上报（≤10 Hz） |
 | ③ | 超量程无钳位 | >2 A 时读数继续上涨（SY6280 自身限流），固件不置 over 标志 |
-| ④ | 未做事件上报 | `send_event` 已实现但未调用；通道状态变化暂不上报 |
+| ④ | 事件已实现 | 有设备接入（>7 mA）走 §3.6 主动上报；未握手前不主动发 |

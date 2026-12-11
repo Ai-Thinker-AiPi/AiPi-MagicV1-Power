@@ -26,7 +26,7 @@
 
 static axk_ddcp_plugin_t s_axk_ddcp_plugin;     /**< 插件实例 */
 
-static uint8_t           s_axk_plugged;         /**< 插拔位图：1 = 该路有设备接入 */
+static volatile uint8_t  s_axk_plugged;         /**< 插拔位图：1 = 该路有设备接入（状态任务写、总线任务读） */
 static uint8_t           s_axk_plug_quiet[AXK_BOARD_CH_NUM];  /**< 连续低于拔出阈值的采样次数（去抖） */
 static volatile uint8_t  s_axk_evt_mask;        /**< 待上报事件位图 */
 static volatile int16_t  s_axk_evt_val[AXK_BOARD_CH_NUM];  /**< 待上报事件值 */
@@ -107,6 +107,10 @@ static int32_t axk_ddcp_set_ch(uint8_t idx, int16_t in, int16_t *out)
  */
 static int32_t axk_ddcp_get_cur(uint8_t idx, int16_t *out)
 {
+    if (g_axk_telemetry_cnt == 0UL) {
+        return AXK_DDCP_E_APP_FAULT;        /* 还没采到第一帧：让主机重试，而不是回 0 mA */
+    }
+
     *out = axk_ddcp_clamp_i16(g_axk_telemetry.ma[idx]);
 
     return AXK_OK;
@@ -186,7 +190,12 @@ static int32_t axk_cap_read(int16_t in, int16_t *out)
         return axk_ddcp_get_cur((uint8_t)in, out);
     }
     if (in == 6) {
-        *out = (int16_t)axk_power_ch_get_fault();
+        int32_t flg = axk_power_ch_get_fault();
+
+        if (flg < 0) {
+            return AXK_DDCP_E_APP_FAULT;    /* 驱动未初始化时返回 -6，不能当故障值回给主机 */
+        }
+        *out = (int16_t)flg;
         return AXK_OK;
     }
     if (in == 7) {
@@ -275,14 +284,22 @@ static int32_t axk_power_ddcp_write(void *ctx, const uint8_t *buf, uint16_t len)
  */
 static void axk_power_ddcp_on_line(const char *line, uint16_t len)
 {
-    if (len == 0U) {
-        return;                             /* 空行不记录，避免日志噪音 */
+    const char *p;
+
+    if ((line == NULL) || (len == 0U)) {
+        return;                             /* 空行/空指针：既不记录也不分发 */
     }
     axk_ddcp_trace_rec(s_axk_tr_rx, &s_axk_tr_rx_len, line, len);
     s_axk_tr_seq++;
 
-    if ((line != NULL) && (len > 0U) && (line[0] == '{')) {
-        (void)axk_ddcp_plugin_feed(&s_axk_ddcp_plugin, (const uint8_t *)line, (uint32_t)len);
+    p = line;
+    while ((*p == ' ') || (*p == '\t')) {
+        p++;                                /* 容忍前导空白，避免把合法 JSON 打给命令台 */
+    }
+
+    if (*p == '{') {
+        (void)axk_ddcp_plugin_feed(&s_axk_ddcp_plugin, (const uint8_t *)p,
+                                   (uint32_t)(len - (uint16_t)(p - line)));
         (void)axk_ddcp_plugin_feed(&s_axk_ddcp_plugin, (const uint8_t *)"\n", 1U);
         return;
     }
@@ -320,10 +337,12 @@ int32_t axk_power_ddcp_init(void)
  */
 void axk_power_ddcp_dump_trace(void)
 {
-    char     rx[AXK_DDCP_TRACE_LEN + 1U];
-    char     tx[AXK_DDCP_TRACE_LEN + 1U];
-    uint16_t rl;
-    uint16_t tl;
+    static char s_axk_dump_rx[AXK_DDCP_TRACE_LEN + 1U];   /* 放静态区，省状态任务栈 194 B */
+    static char s_axk_dump_tx[AXK_DDCP_TRACE_LEN + 1U];
+    char       *rx = s_axk_dump_rx;
+    char       *tx = s_axk_dump_tx;
+    uint16_t    rl;
+    uint16_t    tl;
 
     if (s_axk_tr_seq == s_axk_tr_done) {
         return;
@@ -387,19 +406,27 @@ void axk_power_ddcp_poll_plugs(const int32_t *ma)
             s_axk_plug_quiet[ch] = 0U;
             if ((s_axk_plugged & bit) == 0U) {
                 s_axk_plugged |= bit;
-                s_axk_evt_val[ch] = 1;
-                s_axk_evt_mask |= bit;
+                if (s_axk_ddcp_plugin.initialized != 0U) {
+                    s_axk_evt_val[ch] = 1;
+                    s_axk_evt_mask |= bit;
+                }
             }
         } else if ((s_axk_plugged & bit) != 0U) {
-            /* 已接入：连续 AXK_PLUG_QUIET 次低于 OFF 门限才判为拔出 */
-            if (s_axk_plug_quiet[ch] < AXK_PLUG_QUIET) {
-                s_axk_plug_quiet[ch]++;
+            /* 已接入：只有低于 OFF 门限才累计；5~7 mA 属滞回带，保持接入且清零 */
+            if (ma[ch] < (int32_t)AXK_PLUG_OFF_MA) {
+                if (s_axk_plug_quiet[ch] < AXK_PLUG_QUIET) {
+                    s_axk_plug_quiet[ch]++;
+                }
+            } else {
+                s_axk_plug_quiet[ch] = 0U;
             }
             if (s_axk_plug_quiet[ch] >= AXK_PLUG_QUIET) {
                 s_axk_plug_quiet[ch] = 0U;
                 s_axk_plugged &= (uint8_t)~bit;
-                s_axk_evt_val[ch] = 0;
-                s_axk_evt_mask |= bit;
+                if (s_axk_ddcp_plugin.initialized != 0U) {
+                    s_axk_evt_val[ch] = 0;
+                    s_axk_evt_mask |= bit;
+                }
             }
         } else {
             s_axk_plug_quiet[ch] = 0U;
@@ -419,20 +446,32 @@ void axk_power_ddcp_service(void)
     uint8_t ch;
     uint8_t bit;
 
+    if (s_axk_ddcp_plugin.initialized == 0U) {
+        return;                             /* 未握手：先不主动上报，避免主机把事件当协议错误 */
+    }
     if (s_axk_evt_mask == 0U) {
         return;
     }
 
     for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
+        int16_t val;
+
         bit = (uint8_t)(1U << ch);
-        if ((s_axk_evt_mask & bit) != 0U) {
-            taskENTER_CRITICAL();
-            s_axk_evt_mask &= (uint8_t)~bit;
+        taskENTER_CRITICAL();
+        if ((s_axk_evt_mask & bit) == 0U) {
             taskEXIT_CRITICAL();
-            (void)axk_ddcp_plugin_send_event(&s_axk_ddcp_plugin, AXK_DDCP_PLUGIN_ID,
-                                             (uint8_t)(ch + 1U), s_axk_evt_val[ch]);
-            return;
+            continue;
         }
+        val = s_axk_evt_val[ch];
+        taskEXIT_CRITICAL();
+
+        if (axk_ddcp_plugin_send_event(&s_axk_ddcp_plugin, AXK_DDCP_PLUGIN_ID,
+                                       (uint8_t)(ch + 1U), val) == AXK_OK) {
+            taskENTER_CRITICAL();
+            s_axk_evt_mask &= (uint8_t)~bit;    /* 只有发成功才出队，失败下一轮重试 */
+            taskEXIT_CRITICAL();
+        }
+        return;                                  /* 一次一条，别长时间占总线 */
     }
 }
 
@@ -443,7 +482,13 @@ void axk_power_ddcp_service(void)
  */
 uint8_t axk_power_ddcp_plugged(void)
 {
-    return s_axk_plugged;
+    uint8_t map;
+
+    taskENTER_CRITICAL();
+    map = s_axk_plugged;
+    taskEXIT_CRITICAL();
+
+    return map;
 }
 
 /**

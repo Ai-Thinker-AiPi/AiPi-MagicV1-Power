@@ -12,7 +12,8 @@
 #include "axk_power_ch.h"
 #include "axk_power_current.h"
 
-static uint16_t s_axk_cur_offset[AXK_CURRENT_CH_NUM];   /**< 逐路零漂（mV） */
+static uint16_t s_axk_cur_offset[AXK_CURRENT_CH_NUM];
+static volatile uint8_t s_axk_cal_req;              /**< 1 = 有待执行的零漂校准请求 */   /**< 逐路零漂（mV） */
 static uint8_t  s_axk_cur_inited;                       /**< 校准完成标志 */
 
 /**
@@ -45,9 +46,29 @@ static int32_t axk_cur_mv_to_ma(uint16_t mv, uint16_t offset)
  *              - AXK_ERR_TIMEOUT: 采样超时
  * @note  校准期间负载必须全关，否则会把负载电流当作零漂
  */
+void axk_power_current_cal_request(void)
+{
+    s_axk_cal_req = 1U;
+}
+
+/**
+ * @brief 取走校准请求
+ *
+ * @return uint8_t 1 = 有待执行请求，0 = 无
+ */
+uint8_t axk_power_current_cal_take(void)
+{
+    uint8_t req = s_axk_cal_req;
+
+    s_axk_cal_req = 0U;
+
+    return req;
+}
+
 int32_t axk_power_current_calibrate(void)
 {
     uint16_t raw = 0U;
+    uint16_t mv  = 0U;
     int32_t  ret;
     uint8_t  ch;
 
@@ -65,7 +86,11 @@ int32_t axk_power_current_calibrate(void)
         if (ret != AXK_OK) {
             return ret;
         }
-        s_axk_cur_offset[ch] = axk_power_adc_to_mv(raw);
+        mv = axk_power_adc_to_mv(raw);
+        if (mv > AXK_CURRENT_CAL_MAX_MV) {
+            return AXK_ERR_RANGE;       /* 带载时校准：拒绝写脏零漂 */
+        }
+        s_axk_cur_offset[ch] = mv;
     }
 
     s_axk_cur_inited = 1U;
