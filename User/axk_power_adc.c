@@ -187,35 +187,43 @@ int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw, uint8_t *saturated)
 }
 
 /**
- * @brief 连续多次转换一路并返回校准后码值的累加和
+ * @brief 连续多次转换一路并返回去极值后的校准码累加和
  *
- * @param[in]  idx       模拟量下标 0~6
- * @param[in]  cnt       转换次数，1~AXK_ADC_AVG_MAX
- * @param[out] *sum      12 位校准后码值累加和，不可为空
- * @param[out] *saturated 可空；出现正满轨样本时置 1
- * @return     int32_t   操作状态
+ * @param[in]  idx        模拟量下标 0~6
+ * @param[in]  cnt        采样次数，5~AXK_ADC_AVG_MAX
+ * @param[out] *sum       去掉最高2、最低2后的累加和，不可为空
+ * @param[out] *kept_cnt  可空；保留的样本数（cnt-4）
+ * @param[out] *saturated 可空；任一样本正满轨置1
+ * @return     int32_t    操作状态
  *              - AXK_OK: 成功
  *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_RANGE: 下标或次数越界
+ *              - AXK_ERR_RANGE: 下标/次数越界
  *              - AXK_ERR_STATE: 未初始化
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
- * @note  切换通道后的第一次转换丢弃，消除 ADC 采样电容对上一路的残留；后续 cnt 次
- *        再累加。满轨样本按 4095 累加但仍置 saturated，上层必须拒绝将其换算成电流。
+ * @note  O(n)在线跟踪最大两个、最小两个值；cnt次里丢弃2高2低。常规去极值平均
+ *        可抵抗偶发毛刺，避免排序/大数组挤占本只有几KB SRAM的栈。换道首样仍丢弃。
  */
-int32_t axk_power_adc_read_sum(uint8_t idx, uint16_t cnt, uint32_t *sum, uint8_t *saturated)
+int32_t axk_power_adc_read_trimmed(uint8_t idx, uint16_t cnt, uint32_t *sum,
+                                   uint16_t *kept_cnt, uint8_t *saturated)
 {
     uint32_t acc = 0UL;
     uint16_t value = 0U;
+    uint16_t min1 = 0xFFFFU;
+    uint16_t min2 = 0xFFFFU;
+    uint16_t max1 = 0U;
+    uint16_t max2 = 0U;
+    uint16_t loop;
     uint8_t  ch_sat = 0U;
     uint8_t  sat_any = 0U;
     int32_t  ret;
-    uint16_t loop;
     uint8_t  channel;
+    uint32_t trimmed;
 
     if (sum == NULL) {
         return AXK_ERR_PARAM;
     }
-    if ((idx >= AXK_BOARD_ADC_NUM) || (cnt == 0U) || (cnt > AXK_ADC_AVG_MAX)) {
+    if ((idx >= AXK_BOARD_ADC_NUM) || (cnt < (2U * AXK_ADC_TRIM_DROP_CNT + 1U)) ||
+        (cnt > AXK_ADC_AVG_MAX)) {
         return AXK_ERR_RANGE;
     }
     if (s_axk_adc_inited == 0U) {
@@ -231,8 +239,33 @@ int32_t axk_power_adc_read_sum(uint8_t idx, uint16_t cnt, uint32_t *sum, uint8_t
         }
         acc += (uint32_t)value;
         sat_any |= ch_sat;
+
+        /* 在线维护最大两个/最小两个；严格比较也能正确统计重复的极值。 */
+        if (value < min1) {
+            min2 = min1;
+            min1 = value;
+        } else if (value < min2) {
+            min2 = value;
+        }
+        if (value > max1) {
+            max2 = max1;
+            max1 = value;
+        } else if (value > max2) {
+            max2 = value;
+        }
     }
-    *sum = acc;
+
+#if (AXK_ADC_TRIM_DROP_CNT == 0U)
+    trimmed = acc;                       /* 常规算术平均：保留全部样本 */
+#elif (AXK_ADC_TRIM_DROP_CNT == 2U)
+    trimmed = acc - (uint32_t)min1 - (uint32_t)min2 - (uint32_t)max1 - (uint32_t)max2;
+#else
+#error "AXK_ADC_TRIM_DROP_CNT currently supports 0 or 2"
+#endif
+    *sum = trimmed;
+    if (kept_cnt != NULL) {
+        *kept_cnt = (uint16_t)(cnt - (2U * AXK_ADC_TRIM_DROP_CNT));
+    }
     if (saturated != NULL) {
         *saturated = sat_any;
     }

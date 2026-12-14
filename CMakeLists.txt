@@ -137,6 +137,15 @@ option(AXK_POWER_BENCH_CONSOLE "启用台架 ASCII 命令台（会与 DDCP 共�
 option(AXK_POWER_DEBUG_TRACE "启用 USART1 的最近一收一发 96 B trace" OFF)
 
 add_executable("${TARGET_ARTIFACT}" ${SRC_FILES})
+# 采样批大小/去极值个数（默认在 User/axk_power_adc.h；这里仅允许对比实测时覆盖）
+set(AXK_ADC_SAMPLES "" CACHE STRING "每路ADC批量采样次数（空=头文件默认）")
+set(AXK_ADC_TRIM_DROP "" CACHE STRING "每端去极值个数0/2（空=头文件默认）")
+if(NOT AXK_ADC_SAMPLES STREQUAL "")
+    target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_ADC_OVERSAMPLE_CNT=${AXK_ADC_SAMPLES}U)
+endif()
+if(NOT AXK_ADC_TRIM_DROP STREQUAL "")
+    target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_ADC_TRIM_DROP_CNT=${AXK_ADC_TRIM_DROP}U)
+endif()
 
 if(AXK_POWER_BENCH_CONSOLE)
     target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_CONSOLE_ENABLE=1U)

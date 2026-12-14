@@ -22,6 +22,11 @@ static uint32_t s_axk_zero_q16[AXK_CURRENT_CH_NUM]; /**< 每路零电流平均 A
 static volatile uint8_t s_axk_cal_req;          /**< 1=有待执行的零漂校准请求 */
 static uint8_t s_axk_cur_inited;                /**< 校准有效标志 */
 static TickType_t s_axk_snapshot_tick;          /**< 最新发布时的 tick */
+/* 常规滑动平均：每路最近12个有效快照的mA=3s@4Hz（uint16足够：12位ADC满轨≤约3.3A）。 */
+static uint16_t s_axk_ma_hist[AXK_CURRENT_CH_NUM][AXK_CURRENT_AVG_WINDOW];
+static uint32_t s_axk_ma_sum[AXK_CURRENT_CH_NUM];
+static uint8_t  s_axk_ma_pos[AXK_CURRENT_CH_NUM];
+static uint8_t  s_axk_ma_fill[AXK_CURRENT_CH_NUM];
 
 /**
  * @brief 把四舍五入的微伏值转成饱和的毫伏（uint16）
@@ -78,6 +83,7 @@ int32_t axk_power_current_calibrate(void)
 {
     uint32_t sum;
     uint32_t mean_q16;
+    uint16_t kept;
     uint16_t mv;
     int32_t  uv;
     int32_t  rc;
@@ -99,7 +105,7 @@ int32_t axk_power_current_calibrate(void)
     }
 
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
-        rc = axk_power_adc_read_sum(ch, AXK_CURRENT_CAL_CNT, &sum, &sat);
+        rc = axk_power_adc_read_trimmed(ch, AXK_CURRENT_CAL_CNT, &sum, &kept, &sat);
         if (rc != AXK_OK) {
             temp_ok = 0U;
             break;
@@ -109,7 +115,7 @@ int32_t axk_power_current_calibrate(void)
             temp_ok = 0U;
             break;
         }
-        mean_q16 = axk_power_math_mean_q16(sum, AXK_CURRENT_CAL_CNT);
+        mean_q16 = axk_power_math_mean_q16(sum, kept);
         uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
         if (uv < 0) {
             uv = 0;
@@ -129,6 +135,11 @@ int32_t axk_power_current_calibrate(void)
         uint32_t saved = (uint32_t)portSET_INTERRUPT_MASK_FROM_ISR();
         (void)memcpy(s_axk_zero_q16, temp_zero, sizeof(temp_zero));
         s_axk_cur_inited = 1U;
+        for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
+            s_axk_ma_sum[ch] = 0UL;              /* 新零偏生效：旧滑动平均作废 */
+            s_axk_ma_pos[ch] = 0U;
+            s_axk_ma_fill[ch] = 0U;
+        }
         portCLEAR_INTERRUPT_MASK_FROM_ISR(saved);
     }
     axk_power_ch_unlock_after_calibration();
@@ -151,7 +162,54 @@ int32_t axk_power_current_init(void)
 }
 
 /**
- * @brief 读取全部六路电流与外部 ADC 电压（过采样约 65 ms）
+ * @brief 取某路当前3s滑动平均（已有样本算术平均）
+ *
+ * @param[in] ch 通道下标0~5
+ * @return uint16_t 平均值mA；尚无有效样本时为0
+ */
+static uint16_t axk_cur_ma_average_get(uint8_t ch)
+{
+    uint8_t fill = s_axk_ma_fill[ch];
+
+    if (fill == 0U) {
+        return 0U;
+    }
+
+    return (uint16_t)((s_axk_ma_sum[ch] + (uint32_t)(fill / 2U)) / (uint32_t)fill);
+}
+
+/**
+ * @brief 把一个有效瞬时mA计入12点环形窗口并返回新的窗口平均
+ *
+ * @param[in] ch 通道下标0~5
+ * @param[in] ma 本快照的有效mA（非饱和、已归零）
+ * @return uint16_t 更新后的滑动平均mA
+ * @note 固定12点环形 FIFO，O(1)更新；窗口=12×约250ms≈3s（对齐标准功耗仪）。饱和样本不调用本函数，
+ *       从而不污染历史平均。
+ */
+static uint16_t axk_cur_ma_average_update(uint8_t ch, int32_t ma)
+{
+    uint16_t value = (ma <= 0) ? 0U : ((ma > 0xFFFF) ? 0xFFFFU : (uint16_t)ma);
+    uint8_t  pos = s_axk_ma_pos[ch];
+
+    if (s_axk_ma_fill[ch] < AXK_CURRENT_AVG_WINDOW) {
+        s_axk_ma_fill[ch]++;
+    } else {
+        s_axk_ma_sum[ch] -= (uint32_t)s_axk_ma_hist[ch][pos];
+    }
+    s_axk_ma_hist[ch][pos] = value;
+    s_axk_ma_sum[ch] += (uint32_t)value;
+    pos++;
+    if (pos >= AXK_CURRENT_AVG_WINDOW) {
+        pos = 0U;
+    }
+    s_axk_ma_pos[ch] = pos;
+
+    return axk_cur_ma_average_get(ch);
+}
+
+/**
+ * @brief 读取全部六路电流与外部 ADC 电压（256次平均约65ms），更新12点/3s滑动平均
  *
  * @param[out] *out     读取结果，不可为空
  * @return     int32_t   AXK_OK / AXK_ERR_PARAM / AXK_ERR_STATE / AXK_ERR_TIMEOUT
@@ -162,6 +220,7 @@ int32_t axk_power_current_init(void)
 int32_t axk_power_current_read_all(axk_power_current_t *out)
 {
     uint32_t sum = 0UL;
+    uint16_t kept = 0U;
     uint32_t mean_q16;
     int32_t  uv;
     int32_t  ua;
@@ -180,11 +239,11 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
 
     out->overrange_mask = 0U;
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
-        rc = axk_power_adc_read_sum(ch, AXK_CURRENT_OVERSAMPLE_CNT, &sum, &sat);
+        rc = axk_power_adc_read_trimmed(ch, AXK_CURRENT_OVERSAMPLE_CNT, &sum, &kept, &sat);
         if (rc != AXK_OK) {
             return rc;
         }
-        mean_q16 = axk_power_math_mean_q16(sum, AXK_CURRENT_OVERSAMPLE_CNT);
+        mean_q16 = axk_power_math_mean_q16(sum, kept);
         out->raw[ch] = axk_cur_mean_q16_to_code(mean_q16);
         uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
         out->mv[ch] = axk_cur_uv_to_mv((uint32_t)(uv > 0 ? uv : 0));
@@ -195,20 +254,25 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
         if (sat != 0U) {
             out->overrange_mask |= (uint8_t)(1U << ch);
         }
+        if (sat == 0U) {
+            out->ma_avg[ch] = axk_cur_ma_average_update(ch, out->ma[ch]);
+        } else {
+            out->ma_avg[ch] = axk_cur_ma_average_get(ch);
+        }
     }
 
-    /* 外部 ADC：接通分压网络 → 至少 2 ms 的整 tick 等待 → 256 次过采样 → 关闸 */
+    /* 外部 ADC：接通分压网络 → 至少 2 ms 的整 tick 等待 → 256次普通平均 → 关闸 */
     (void)axk_power_adc_exp_gate(1U);
     /* 200 Hz 下 pdMS_TO_TICKS(2)==0 的回归在此规避：向上取整至少 1 tick（实际 5 ms）。 */
     settle_ticks = (TickType_t)axk_power_math_ms_to_ticks_ceil(AXK_BOARD_EXP_SETTLE_MS,
                                                                (uint32_t)configTICK_RATE_HZ);
     vTaskDelay(settle_ticks);
-    rc = axk_power_adc_read_sum(AXK_BOARD_ADC_EXP_IDX, AXK_CURRENT_OVERSAMPLE_CNT, &sum, &sat);
+    rc = axk_power_adc_read_trimmed(AXK_BOARD_ADC_EXP_IDX, AXK_CURRENT_OVERSAMPLE_CNT, &sum, &kept, &sat);
     (void)axk_power_adc_exp_gate(0U);
     if (rc != AXK_OK) {
         return rc;
     }
-    mean_q16 = axk_power_math_mean_q16(sum, AXK_CURRENT_OVERSAMPLE_CNT);
+    mean_q16 = axk_power_math_mean_q16(sum, kept);
     out->exp_raw = axk_cur_mean_q16_to_code(mean_q16);
     uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
     out->exp_mv = axk_cur_uv_to_mv((uint32_t)(uv > 0 ? uv : 0));
@@ -255,7 +319,7 @@ int32_t axk_power_current_get_offset(uint8_t ch, uint16_t *mv)
  *
  * @param[in] *sample 采样结果，不可为空
  * @return void
- * @note  临界区覆盖 56 B 复制、计数递增与 tick 记录；所有读者用同一临界区读副本，
+ * @note  临界区覆盖整个结构体复制、计数递增与 tick 记录；所有读者用同一临界区读副本，
  *        从根上消除“memcpy 半途被高优先级总线任务抢占”的撕裂快照。
  */
 void axk_power_current_publish(const axk_power_current_t *sample)

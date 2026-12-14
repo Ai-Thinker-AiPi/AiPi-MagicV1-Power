@@ -13,10 +13,13 @@
 #define AXK_POWER_CURRENT_H
 
 #include "axk_board.h"
+#include "axk_power_adc.h"
 
 #define AXK_CURRENT_CH_NUM             AXK_BOARD_CH_NUM   /**< 电流通道数 */
-#define AXK_CURRENT_OVERSAMPLE_CNT     AXK_ADC_OVERSAMPLE_CNT /**< 每路常规过采样次数 256 */
-#define AXK_CURRENT_CAL_CNT            AXK_ADC_OVERSAMPLE_CNT /**< 零漂校准次数 256 */
+#define AXK_CURRENT_OVERSAMPLE_CNT     AXK_ADC_OVERSAMPLE_CNT /**< 每路批量采样次数 256（普通算术平均） */
+#define AXK_CURRENT_CAL_CNT            AXK_ADC_OVERSAMPLE_CNT /**< 零漂校准批量次数 256 */
+/** @brief 滑动平均窗口：每250ms一个快照，12个=标准功耗测试仪的3s平均窗口 */
+#define AXK_CURRENT_AVG_WINDOW         12U
 /** @brief 零漂合理性上限（mV，INA 输出）：超过判定为带载/异常，拒绝写坏偏移 */
 #define AXK_CURRENT_CAL_MAX_MV         50U
 /** @brief 遥测快照陈旧阈值（ms）：超过认为采样任务失效 */
@@ -28,13 +31,14 @@
  * @brief 一次完整采样的结果（发布到 g_axk_telemetry 的是原子快照副本）
  */
 typedef struct {
-    uint16_t raw[AXK_CURRENT_CH_NUM];   /**< 256 次过采样后平均的 ADC 校准码（四舍五入） */
+    uint16_t raw[AXK_CURRENT_CH_NUM];   /**< 256次普通平均的ADC校准码（四舍五入；去极值时按配置的保留样本数） */
     uint16_t mv[AXK_CURRENT_CH_NUM];    /**< INA180 输出端电压（mV，0.806 mV/LSB 分辨率） */
     int32_t  ma[AXK_CURRENT_CH_NUM];    /**< 按 Rshunt/Gain 换算的电流（mA），负值归零，仅供参考：饱和时须看 overrange_bit */
     uint16_t exp_raw;                   /**< 外部 ADC PA1（已除以分压前）的平均 ADC 码 */
     uint16_t exp_mv;                    /**< 外部 ADC 引脚电压（mV） */
     uint16_t exp_input_mv;              /**< 外部输入电压 = 引脚电压 × 2（mV），避免溢出/饱和 */
     uint8_t  overrange_mask;            /**< bit0~5=CH1~CH6 电流 ADC 正满轨，bit6=外部 ADC 满轨 */
+    uint16_t ma_avg[AXK_CURRENT_CH_NUM]; /**< 最近≤12个快照的3s滑动平均 mA（与标准功耗仪3s平均对齐；起始按已有样本平均） */
 } axk_power_current_t;
 
 /**
@@ -51,12 +55,12 @@ int32_t axk_power_current_init(void);
  *
  * @return int32_t AXK_OK / AXK_ERR_STATE / AXK_ERR_TIMEOUT / AXK_ERR_RANGE / AXK_ERR_BUSY
  * @note  校准期间其他任务对 axk_power_ch_set/set_mask 返回 AXK_ERR_BUSY；已发布遥测不受
- *        中途失败影响。本函数较慢（约 52 ms），仅允许在 pwr_status 上下文执行。
+ *        中途失败影响。本函数约52ms（6路×257次转换），仅允许在 pwr_status 上下文执行。
  */
 int32_t axk_power_current_calibrate(void);
 
 /**
- * @brief 读取全部六路电流与外部 ADC 电压（过采样约 65 ms）
+ * @brief 读取全部六路电流与外部 ADC 电压（去极值约13 ms），并更新滑动平均
  *
  * @param[out] *out     读取结果，不可为空
  * @return     int32_t   操作状态
@@ -66,6 +70,9 @@ int32_t axk_power_current_calibrate(void);
  *              - AXK_ERR_TIMEOUT: 任一 ADC 转换超时
  * @note  只允许 pwr_status 任务独占调用（ADC1 单所有者）。前六路完成后才短暂开 PB0
  *        采外部 ADC，建立时间用向上取整的 tick 延时；最后一次关闸始终执行。
+ *        每路批量256次普通平均（Q16），得到动态快照 ma；同时把有效
+ *        快照mA压入每路12点环形缓冲，ma_avg=最近3s窗口算术平均（对应标准功耗仪3s平均，
+ *        不改变快照动态 ma）。饱和样本不计入滑动平均且保留上一有效均值。
  */
 int32_t axk_power_current_read_all(axk_power_current_t *out);
 

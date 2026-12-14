@@ -26,7 +26,7 @@ static int32_t cap_mask_like(int16_t in, int16_t *out)
 static const axk_ddcp_plugin_cap_t caps[8] = {
     {1,1,"ch1 on/off",cap_stub},{1,2,"ch2 on/off",cap_stub},{1,3,"ch3 on/off",cap_stub},
     {1,4,"ch4 on/off",cap_stub},{1,5,"ch5 on/off",cap_stub},{1,6,"ch6 on/off",cap_stub},
-    {1,7,"read 0-11",cap_stub},{1,8,"mask 0-63",cap_mask_like},
+    {1,7,"read 0-17",cap_stub},{1,8,"mask 0-63",cap_mask_like},
 };
 static int32_t wr(void *ctx, const uint8_t *buf, uint16_t len)
 {
@@ -61,13 +61,13 @@ static void expect(int cond, const char *label)
 int main(void)
 {
     axk_ddcp_plugin_t p;
-    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "aipi-power", "0.2.0");
+    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "aipi-power", "0.2.1");
     printf("init rc=%d cap_cnt=%u\n\n", rc, (unsigned)p.cap_cnt);
     expect(rc == AXK_OK, "plugin init");
 
     run(&p, "initialize",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"bl618dg\",\"version\":\"0.1.0\"}}}");
-    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"aipi-power\",\"version\":\"0.2.0\"}") != NULL,
+    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"aipi-power\",\"version\":\"0.2.1\"}") != NULL,
            "initialize serverInfo");
     expect(p.initialized == 0U, "handshake not complete until notification");
 
@@ -75,7 +75,7 @@ int main(void)
     expect(s_resp_len == 0U && p.initialized == 1U, "initialized is silent and sets flag");
 
     run(&p, "tools/list", "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
-    expect(strstr(s_resp, "\"name\":\"1.7\",\"description\":\"read 0-11\"") != NULL, "read alias in tools/list");
+    expect(strstr(s_resp, "\"name\":\"1.7\",\"description\":\"read 0-17\"") != NULL, "read alias in tools/list");
     expect(strstr(s_resp, "\"name\":\"1.8\",\"description\":\"mask 0-63\"") != NULL, "mask alias in tools/list");
     expect(s_resp_len <= 512U, "tools/list fits 512 B wire line");
 

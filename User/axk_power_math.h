@@ -24,7 +24,7 @@
  * @param[in]  sum       已做硬件校准补偿的 12 位转换码累加和（每码 0~4095）
  * @param[in]  count     累加次数，不可为 0
  * @return     uint32_t  四舍五入后的 Q16 平均码（1.0 码 = 65536）
- * @note       使用 Q16 保留 256 次平均后的小数位；这是软件过采样增益的来源之一。
+ * @note       使用 Q16 保留去极值平均后的小数位，避免先取整带来截断误差。
  */
 uint32_t axk_power_math_mean_q16(uint32_t sum, uint16_t count);
 

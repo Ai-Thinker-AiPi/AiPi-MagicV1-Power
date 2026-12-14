@@ -2,7 +2,7 @@
 
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（Linux x64 工具链，不在 Windows 原生 shell 跑）
-> 更新：2026-12-14（固件 v0.2.0）
+> 更新：2026-12-14（固件 v0.2.1）
 
 ## 1. 子模块
 
@@ -49,19 +49,19 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
 
 | 项 | 值 |
 |---|---:|
-| Flash `.bin` | **29960 B / 32768 B = 91.4%**，余 2812 B |
+| Flash `.bin` | **30408 B / 32768 B = 92.8%**，余 2360 B |
 | `.data` | 156 B |
-| `.bss`（readelf，不含 `.stack`） | 7992 B |
+| `.bss`（readelf，不含 `.stack`） | 8188 B |
 | `.stack` | 1536 B（链接脚本 `__stack_size=1536`，与 ISR 共用） |
-| **RAM 已用** | **156+7992+1536=9684 /10240 B = 94.6%，余 556 B** |
+| **RAM 已用** | **156+8188+1536=9880 /10240 B = 96.5%，余 360 B** |
 | FreeRTOS heap（`ucHeap`） | 4608 B（heap_4） |
-| 默认 RAM 大对象 | 2×513 B RX 双缓冲、768 B TX 环、564 B `s_axk_ddcp_plugin`、312 B newlib `__sf`、56 B 遥测等 |
+| 默认 RAM 大对象 | 2×513 B RX 双缓冲、768 B TX 环、564 B `s_axk_ddcp_plugin`、312 B newlib `__sf`、68 B 遥测、约180 B 12点×6路滑动平均状态等 |
 
 - 三任务：idle 128 字（`configMINIMAL_STACK_SIZE`）、`pwr_status` 320 字、`pwr_bus` 512 字；
   `configUSE_TIMERS=0`、tick 200 Hz、`AXK_LOW_POWER=1` 空闲 WFI。
-- **动态堆**：静态核算约剩 360 B（ucHeap 对齐损失8 B、heap_4块头16 B；3 TCB×112 B=336 B；三栈块1296+2064+528=3888 B；合计4224 → 4584-4224=360 B）。**2026-12-14 21:12 上板实测 `heap=352 min=352 bytes`**（与推算差8 B），没有余量再加新任务/大缓冲。
+- **动态堆**：静态核算约剩 360 B（ucHeap 对齐损失8 B、heap_4块头16 B；3 TCB×112 B=336 B；三栈块1296+2064+528=3888 B；合计4224 → 4584-4224=360 B）。**2026-12-14 21:29（v0.2.1）上板实测 `heap=368 min=368 bytes`**（与静态推算同量级），没有余量再加新任务/大缓冲。
 - `[STK] status=%u bus=%u heap=%u min=%u bytes`（每10 s）：**status/bus 单位是字（高水位余量），heap/min 是字节**。
-  v0.2.0 首次上板空闲水位：`status=120 bus=256 heap=352 min=352 bytes`，即 status 剩120/320字、bus剩256/512字。
+  v0.2.1（普通256+12点平均）实测空闲水位：`status=106 bus=256 heap=368 min=368 bytes`，即 status 剩106/320字、bus剩256/512字。
   这是空闲负载水位，仍需补最坏路径（tools/list、512 B 最大请求、错误应答、全部 read）压力后复核且留≥25%余量再缩栈；
   旧文档的“空闲608 B/状态384字/总线256字”等是旧构建数据，已废弃。
 - 可选台架选项成本（实测自 size）：console 约 +148 B RAM、+1.12 KB text；trace约 +352 B RAM、+356 B text。默认两者共释放约500 B。

@@ -1,17 +1,17 @@
-# 固件说明（v0.2.0，2026-12-14）
+# 固件说明（v0.2.1，2026-12-14）
 
 > 适用：AiPi-MagicV1 Power 板（CH32V203G6U6，32 KB Flash / 10 KB SRAM）
 > 日志口 USART1 / PA9 / 115200（只发不收）；插件总线 USART2 / PA2-PA3 / 115200 8N1
-> 本版修复了 2026-12-14 全面评审的软件问题；硬件待确认项见末尾。
+> v0.2.0 修复了 2026-12-14 全面评审的软件问题；v0.2.1 新增12点/3s滑动平均电流读取，并根据实测否决“32次去极值”方案（见§1.2与§5）；硬件待确认项见末尾。
 
 ## 1. 驱动分层
 
 ```
 应用（main / DDCP 映射 axk_power_ddcp / 可选台架 console）
   ├── axk_power_ch       六路开关的命令态、校准互斥锁、VBUS 感知、U13 FLG
-  ├── axk_power_current  零漂校准、过采样求和→Q16平均、原子遥测快照
+  ├── axk_power_current  零漂校准、256次平均→Q16换算、12点/3s滑动平均、原子遥测快照
   ├── axk_power_math     纯整数 V→I 换算与 tick 向上取整（宿主可单测）
-  ├── axk_power_adc      ADC1 硬件配置、WCH 硬件校准补偿、换道丢弃、累加
+  ├── axk_power_adc      ADC1 硬件配置、WCH 硬件校准补偿、换道丢弃、批量平均（可选去极值实验）
   └── axk_ddcp_line      USART2 行分帧：RXNE 双缓冲 + TXE 中断环形队列
 ```
 
@@ -36,20 +36,25 @@
 2. **芯片硬件校准**：按 WCH 官方 ADC 例程：ADC 使能后先 `ADC_BufferCmd(DISABLE)`，复位校准、启动校准，
    调 `Get_CalibrationValue(ADC1)` 得到芯片偏移补偿，再 `ADC_BufferCmd(ENABLE)` 打开内部缓冲。
    之后每次转换的校准后码 = `clamp(raw + cal)`（raw=0 归0；达到满轨置饱和；官方示例的钳位口径）。
-3. **每路 256 次过采样**：`AXK_ADC_OVERSAMPLE_CNT=256`，只累计 32 位和，不在 RAM 缓存样本数组。
+3. **每路 256 次普通算术平均（正式默认）**：`AXK_ADC_OVERSAMPLE_CNT=256`、`AXK_ADC_TRIM_DROP_CNT=0`；只累计32位和，不缓存样本数组。
    7 路总转换约 7×(1+256)×33.6 µs≈60.5 ms，另加外部 ADC 建立等待1 tick（5 ms）。
-4. **Q16 定点保留小数**：`mean_q16 = round(sum×65536/count)`，不先取整成 mV/ADC码。
+   `axk_power_adc_read_trimmed()` 支持编译期去极值实验（每端丢0或2个），但**正式默认必须为0不去极值**。
+4. **Q16 定点保留小数**：`mean_q16 = round(sum×65536/count)`，count=保留样本数（默认256），不先取整成 mV/ADC码。
    `Vout_uV = round(code_q16 × VREF_mV × 1000 / (4096 × 65536))`
    `I_uA = round(Vout_uV × 1000 / (Rshunt_mΩ × Gain))`
    对 `R=10 mΩ、Gain=100`：`I_uA = Vout_uV`；再对负值归零、四舍五入为整数 mA 输出。
    **例**：扣除零漂后的输出增加 1.000 V → `1.000 V/(0.010 Ω×100)=1.000 A`。
 5. **零漂校准**：启动时（调度前）和运行期 `cal` 请求时，要求六路全关并由 `axk_power_ch_lock_for_calibration()`
-   原子加锁；每路 256 次平均得 Q16 零电流码，写临时数组，全部成功才提交；中途超时/越限保持旧偏移并返回错误。
+   原子加锁；每路256次普通平均得 Q16 零电流码，写临时数组，全部成功才提交；中途超时/越限保持旧偏移并返回错误。
    `AXK_CURRENT_CAL_MAX_MV=50 mV`（INA 输出）只作带载/异常粗筛，不用于换算。零点只在全关、共模约0 V下测。
 6. **饱和/不新鲜**：正满轨（校正码4095）置 `overrange_mask` bit0~5（外部ADC为bit6）；DDCP读饱和电流/外部ADC
    返回 `-32005`，不把3.3 V钳位值当真实电流。遥测快照有 `age`；超过 `AXK_CURRENT_SNAPSHOT_STALE_MS=750 ms`
    也返回 `-32005`。
-7. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制 56 B 结构、
+7. **3 s滑动平均（v0.2.1）**：每路保留最近12个有效快照mA的环形FIFO（`AXK_CURRENT_AVG_WINDOW=12`，uint16历史），
+   `ma_avg[ch]=窗口内算术平均（四舍五入）`；12≈250ms×12≈3s，对齐标准功耗仪的平均窗口。启动/重新校准后按已有样本平均，
+   12个快照后窗口充满；饱和样本不计入、保留上一有效均值。DDCP `read 12~17` 返回 CH1~CH6 的 ma_avg；
+   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约180 B。
+8. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制整个 `axk_power_current_t`（v0.2.1为68 B）、
    递增 `g_axk_telemetry_cnt` 并记 tick；DDCP/console 只经 `axk_power_current_get_snapshot()` 读副本，
    不会再读到 memcpy 半途的混合数据。
 
@@ -80,7 +85,7 @@
 | `pwr_status` | 3 | 320 | `vTaskDelayUntil` 250 ms 起点周期；只此任务用 ADC1/校准/发布/print/tick水位 |
 | idle | 0 | 128 | `AXK_LOW_POWER=1` 时空闲执行 WFI，SysTick/USART RXNE/TXE 可唤醒 |
 
-- tick **200 Hz**；heap **4608 B**（heap_4；静态核算约360 B，v0.2.0上板实测 `heap=352 min=352 bytes`）；
+- tick **200 Hz**；heap **4608 B**（heap_4；静态核算约360 B，v0.2.1实测 `heap=368 min=368 bytes`）；
   `.stack` 链接脚本固定 **1536 B**（与 ISR 共用）。FreeRTOS IDLE_HOOK=1、TIMERS=0。
 - **RAM 当前构建**：`.data 156 + .bss 7992 + .stack 1536 = 9684 /10240 = 94.6%`（余556 B）。
   **Flash `.bin 29960 /32768=91.4%`**（余2812 B）。默认关闭 console/trace；打开台架选项会各增占（见 build.md）。
@@ -99,16 +104,16 @@
 - 正式构建 `AXK_CONSOLE_ENABLE=0`，非 `{` 行静默丢弃；台架构建 `-DAXK_POWER_BENCH_CONSOLE=ON` 才启用 ASCII
   `help/stat/ch/mask/adc/cal` 并会回 ASCII（**不可用于正式交付**）。`-DAXK_POWER_DEBUG_TRACE=ON` 只在USART1
   打最近一收一发（80B截断）；默认不编译这些RAM缓存。
-- 8 条能力、只读索引 6~11、健康位、事件、错误码和报文大小见 **[ddcp-integration.md](ddcp-integration.md)**。
+- 8 条能力、只读索引 6~17（12~17为3s平均电流）、健康位、事件、错误码和报文大小见 **[ddcp-integration.md](ddcp-integration.md)**。
 
 ## 4. 日志与台架命令
 
 USART1 每循环约250 ms 一行（`vTaskDelayUntil` 固定起点；采样约65ms + 打印后睡余下时间）：
-`[PWR] m=命令态掩码 f=U13故障 I=CH1..6 mA e=外部ADC/还原 mV o=ADC满轨位图 d=DDCP请求/错误/握手 r=收字节 [x=丢弃]`
+`[PWR] m=命令态掩码 f=U13故障 I=CH1..6 瞬时mA A=CH1..6 12点/3s滑动平均mA e=外部ADC/还原 mV o=ADC满轨位图 d=DDCP请求/错误/握手 r=收字节 [x=丢弃]`
 - `o` 非0表示对应位 ADC 正满轨：读电流/外部ADC经DDCP返回 -32005；日志中的 I 值仅供参考，不是真实电流。
-- 初始 banner 带 `ADC: 7.5MHz,239.5cycles,oversample=256,hwcal=..`、零漂mV、时钟源（HSI 回落会标 FALLBACK）。
+- 初始 banner 带 `ADC: 7.5MHz,239.5cycles,batch=256,drop_each=0,keep=256,hwcal=..`、零漂mV、时钟源（HSI 回落会标 FALLBACK）。
 - 可选台架 console（默认关闭）命令与响应：`stat` 打印 `mask`(命令态)+`flg`(被VBUS门控)+drop；
-  `adc` 打印快照 `mA/exp/input/ovf/age`；`cal` 只挂请求并回 `OK cal pending`，状态任务实际执行后打
+  `adc` 打印瞬时快照 `mA/exp/input/ovf/age`（3s平均走DDCP read12~17 / 主控 `pwr avg <ch>`）；`cal` 只挂请求并回 `OK cal pending`，状态任务实际执行后打
   `[CAL] zero OK` 或 `[CAL] failed rc=.. (old offsets kept)`；`ch/mask` 在校准锁期间回 `ERR busy` 并可在DDCP返回-32003。
 
 ## 5. 测试与验证
@@ -120,6 +125,13 @@ bash tools/ddcp_selftest/run.sh    # 18项 DDCP 应答/错误码断言(主机侧
 它们验证算法/协议；不替代上板实测。
 
 **v0.2.0 首次上板（2026-12-14 21:11，默认构建，WCH-LinkE烧录校验OK）**：启动日志确认 `v0.2.0 / SYSCLK 120MHz HSE / ADC 7.5MHz 239.5cycles oversample256 hwcal=-6LSB / Offsets 全5mV`；主控复位后重握手 `d=3/0/1 r=382`。CH1（m=01）带呼吸灯负载连续140.249s的561个有效读数：**平均11.35mA、中位11、标准差1.87、范围6~16mA**（约2s呼吸周期，覆盖约70周期）；期间 `o=00`、errors=0。该结果**不是14mA左右**；上板空闲 `[STK]` 为 `status=120 bus=256 heap=352 min=352 bytes`。
+
+**v0.2.1 对比实测（2026-12-14 21:20–21:32，同一CH1呼吸灯负载；标准功耗测试仪3s平均值=14mA @5V）**：
+- 32次去2高2低平均：267样本稳态均值 **5.47mA**（sd2.87，范围1~17）；**错得更多**，说明负载电流含窄脉冲/纹波，简单去极值把真实高值砍掉了。
+- 32次普通平均：180样本均值 **11.11mA**（sd3.67，范围3~21）；256次普通平均：129样本均值 **11.36mA**（sd1.99，范围8~16）与v0.2.0一致；512次普通平均：203样本均值 **11.22mA**（sd1.95）。→ 降采样窗口不是主因，256已足够降噪声。
+- 最终 v0.2.1（普通256 + 12点/3s滑动平均）：主控重启后243样本瞬时均值 **11.25mA**（sd2.12），排除首样/前3s填充后231样本 **11.28mA**（sd1.99，范围6~17）；`A`字段3s平均稳定在 **11~12mA**。停机期间主控保持复位、Power自行置CH1并连续3s不换通道采样：**84992个样本，平均校准码×1000=19910，折算仍≈11.2mA**。→ 不换通道、不睡眠的3s连续采样也读11.2mA，不是256平均或250ms取样漏脉冲造成的。
+- 带5V共模的零电流检查（临时诊断：主控复位、Power单独开空载CH2）：CH2 `raw=6, mv=5mV, ma=0`，与全关零漂5mV一致；不是总体零漂偏移。**与标准表14mA仍有约−2.7mA(−19%)缺口**，来源必须在硬件/校准侧继续定位：实际VDDA/基准、分流阻值/走线、INA180A3共模+温度零偏、100nF输出容性负载、或测试仪回路是否还包含Power自身静态电流。没有逐板两点增益校准前不得用软件系数硬凑14。
+
 
 **必须上板实测的精度/稳定性项**：
 1. ADC 外部输入 0→满量程阶跃（验证 PB0 开后真等1 tick=5ms 与换道首样丢弃有效）；各电流通道0.2/0.5/1.0/1.5 A
