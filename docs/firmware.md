@@ -80,7 +80,7 @@
 | `pwr_status` | 3 | 320 | `vTaskDelayUntil` 250 ms 起点周期；只此任务用 ADC1/校准/发布/print/tick水位 |
 | idle | 0 | 128 | `AXK_LOW_POWER=1` 时空闲执行 WFI，SysTick/USART RXNE/TXE 可唤醒 |
 
-- tick **200 Hz**；heap **4608 B**（heap_4，三任务栈+TCB静态核算剩约360 B，需上板读 `xFreeBytesRemaining` 验证）；
+- tick **200 Hz**；heap **4608 B**（heap_4；静态核算约360 B，v0.2.0上板实测 `heap=352 min=352 bytes`）；
   `.stack` 链接脚本固定 **1536 B**（与 ISR 共用）。FreeRTOS IDLE_HOOK=1、TIMERS=0。
 - **RAM 当前构建**：`.data 156 + .bss 7992 + .stack 1536 = 9684 /10240 = 94.6%`（余556 B）。
   **Flash `.bin 29960 /32768=91.4%`**（余2812 B）。默认关闭 console/trace；打开台架选项会各增占（见 build.md）。
@@ -118,6 +118,8 @@ bash tools/host_tests/run.sh       # 19项 V→I/过采样/tick 断言，gcc -We
 bash tools/ddcp_selftest/run.sh    # 18项 DDCP 应答/错误码断言(主机侧 v1.5.2)
 ```
 它们验证算法/协议；不替代上板实测。
+
+**v0.2.0 首次上板（2026-12-14 21:11，默认构建，WCH-LinkE烧录校验OK）**：启动日志确认 `v0.2.0 / SYSCLK 120MHz HSE / ADC 7.5MHz 239.5cycles oversample256 hwcal=-6LSB / Offsets 全5mV`；主控复位后重握手 `d=3/0/1 r=382`。CH1（m=01）带呼吸灯负载连续140.249s的561个有效读数：**平均11.35mA、中位11、标准差1.87、范围6~16mA**（约2s呼吸周期，覆盖约70周期）；期间 `o=00`、errors=0。该结果**不是14mA左右**；上板空闲 `[STK]` 为 `status=120 bus=256 heap=352 min=352 bytes`。
 
 **必须上板实测的精度/稳定性项**：
 1. ADC 外部输入 0→满量程阶跃（验证 PB0 开后真等1 tick=5ms 与换道首样丢弃有效）；各电流通道0.2/0.5/1.0/1.5 A

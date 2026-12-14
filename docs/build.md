@@ -59,11 +59,10 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
 
 - 三任务：idle 128 字（`configMINIMAL_STACK_SIZE`）、`pwr_status` 320 字、`pwr_bus` 512 字；
   `configUSE_TIMERS=0`、tick 200 Hz、`AXK_LOW_POWER=1` 空闲 WFI。
-- **动态堆静态核算**约剩 360 B：`ucHeap` 对齐损失8 B，heap_4块头16 B；3 TCB 每个112 B=336 B；
-  三栈块 1296+2064+528=3888 B；合计 336+3888=4224 B → 4584-4224=360 B。
-  这是按源码+ELF推导，需上板读 `xFreeBytesRemaining` / `xPortGetFreeHeapSize()` 复核。没有余量再加新任务/大缓冲。
-- `[STK] status=%u bus=%u heap=%u min=%u bytes`（每10 s）：**status/bus 单位是字，heap/min 是字节**。
-  用最坏路径（tools/list 路径插件 Handle 静态帧384 B、512 B 最大请求、错误应答、全部 read）实测水位后才能缩栈；
+- **动态堆**：静态核算约剩 360 B（ucHeap 对齐损失8 B、heap_4块头16 B；3 TCB×112 B=336 B；三栈块1296+2064+528=3888 B；合计4224 → 4584-4224=360 B）。**2026-12-14 21:12 上板实测 `heap=352 min=352 bytes`**（与推算差8 B），没有余量再加新任务/大缓冲。
+- `[STK] status=%u bus=%u heap=%u min=%u bytes`（每10 s）：**status/bus 单位是字（高水位余量），heap/min 是字节**。
+  v0.2.0 首次上板空闲水位：`status=120 bus=256 heap=352 min=352 bytes`，即 status 剩120/320字、bus剩256/512字。
+  这是空闲负载水位，仍需补最坏路径（tools/list、512 B 最大请求、错误应答、全部 read）压力后复核且留≥25%余量再缩栈；
   旧文档的“空闲608 B/状态384字/总线256字”等是旧构建数据，已废弃。
 - 可选台架选项成本（实测自 size）：console 约 +148 B RAM、+1.12 KB text；trace约 +352 B RAM、+356 B text。默认两者共释放约500 B。
 - 编译器：CMake 仅 `-Wunused`（未默认 -Wall/-Wextra）；严格手测 `-Wall -Wextra -Wshadow -Wundef` 对 User+DDCP 源码无警告。
