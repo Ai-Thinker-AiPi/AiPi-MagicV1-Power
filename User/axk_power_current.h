@@ -1,10 +1,12 @@
 /**
  * @file    axk_power_current.h
- * @brief   电流读取驱动：零漂校准 + 平均采样 + 负载电流换算（含外部 ADC 电压）
+ * @brief   电流测量：INA180A3 电压→电流换算、零漂校准、过采样遥测快照
  * @author  Ai-Thinker AiPi
- * @date    2026-12-11
- * @note    换算口径：分流 10 mΩ × INA180A3 增益 100 = 1 V/A，
- *          故 1 mV 采样电压 = 1 mA 负载电流；零漂在通道全关时校准并逐路扣除
+ * @date    2026-12-14
+ * @note    理论传递函数：Vout = Vsense × Gain + Voffset；Vsense = I × Rshunt。
+ *          Rshunt=10 mΩ（±1%）、INA180A3 Gain=100 V/V、V+=+5 V；
+ *          校准后 I(mA) = (Vout(mV) − Vzero(mV)) / (0.01 Ω × 100) × 1000。
+ *          详细定点算法见 axk_power_math.c，Q16 防截断，硬件校准偏移由 ADC 层扣除。
  */
 
 #ifndef AXK_POWER_CURRENT_H
@@ -12,105 +14,113 @@
 
 #include "axk_board.h"
 
-#define AXK_CURRENT_CH_NUM      AXK_BOARD_CH_NUM    /**< 电流通道数 */
-#define AXK_CURRENT_AVG_CNT     4U                  /**< 常规读取的算术平均次数 */
-/** @brief 零漂合理性上限（mV）：超过判定为"带载校准"，拒绝写入 */
-#define AXK_CURRENT_CAL_MAX_MV  50U
-
-#define AXK_CURRENT_CAL_CNT     8U                  /**< 零漂校准的算术平均次数 */
-
+#define AXK_CURRENT_CH_NUM             AXK_BOARD_CH_NUM   /**< 电流通道数 */
+#define AXK_CURRENT_OVERSAMPLE_CNT     AXK_ADC_OVERSAMPLE_CNT /**< 每路常规过采样次数 256 */
+#define AXK_CURRENT_CAL_CNT            AXK_ADC_OVERSAMPLE_CNT /**< 零漂校准次数 256 */
+/** @brief 零漂合理性上限（mV，INA 输出）：超过判定为带载/异常，拒绝写坏偏移 */
+#define AXK_CURRENT_CAL_MAX_MV         50U
+/** @brief 遥测快照陈旧阈值（ms）：超过认为采样任务失效 */
+#define AXK_CURRENT_SNAPSHOT_STALE_MS  750U
+/** @brief 外部 ADC 满轨标志在 overrange_mask 中的位 */
+#define AXK_CURRENT_EXP_OVERRANGE_BIT  0x40U
 
 /**
- * @brief 一次完整读取的结果
+ * @brief 一次完整采样的结果（发布到 g_axk_telemetry 的是原子快照副本）
  */
 typedef struct {
-    uint16_t raw[AXK_CURRENT_CH_NUM];   /**< 平均后原始值 */
-    uint16_t mv[AXK_CURRENT_CH_NUM];    /**< 采样电压（mV，未扣零漂） */
-    int32_t  ma[AXK_CURRENT_CH_NUM];    /**< 负载电流（mA，已扣零漂，最小 0） */
-    uint16_t exp_raw;                   /**< 外部 ADC 平均原始值 */
-    uint16_t exp_mv;                    /**< 外部 ADC 采样电压（mV） */
-    uint16_t exp_input_mv;              /**< 外部 ADC 还原输入电压（mV，已乘分压比） */
+    uint16_t raw[AXK_CURRENT_CH_NUM];   /**< 256 次过采样后平均的 ADC 校准码（四舍五入） */
+    uint16_t mv[AXK_CURRENT_CH_NUM];    /**< INA180 输出端电压（mV，0.806 mV/LSB 分辨率） */
+    int32_t  ma[AXK_CURRENT_CH_NUM];    /**< 按 Rshunt/Gain 换算的电流（mA），负值归零，仅供参考：饱和时须看 overrange_bit */
+    uint16_t exp_raw;                   /**< 外部 ADC PA1（已除以分压前）的平均 ADC 码 */
+    uint16_t exp_mv;                    /**< 外部 ADC 引脚电压（mV） */
+    uint16_t exp_input_mv;              /**< 外部输入电压 = 引脚电压 × 2（mV），避免溢出/饱和 */
+    uint8_t  overrange_mask;            /**< bit0~5=CH1~CH6 电流 ADC 正满轨，bit6=外部 ADC 满轨 */
 } axk_power_current_t;
 
 /**
- * @brief 初始化电流读取：要求六路通道已全部关断，随后完成零漂校准
+ * @brief 初始化电流测量：要求 ADC 与通道驱动已初始化，并完成一次零漂校准
  *
- * @return int32_t 操作状态
- *              - AXK_OK: 初始化成功
- *              - AXK_ERR_STATE: ADC 未初始化，或仍有通道处于导通状态
- *              - AXK_ERR_TIMEOUT: 采样超时
- * @note  必须在 axk_power_adc_init() 之后、任何通道打开之前调用
+ * @return int32_t AXK_OK / AXK_ERR_STATE / AXK_ERR_TIMEOUT / AXK_ERR_RANGE / AXK_ERR_BUSY
+ * @note  必须在调度器启动前、任何通道打开之前调用；内部持有通道校准锁并采用临时数组，
+ *        失败不会破坏上一次有效偏移。
  */
 int32_t axk_power_current_init(void);
 
 /**
- * @brief 重新校准零漂（温度漂移后可调用）
+ * @brief 重新校准零漂（仅六路全关时；带锁且全成功才原子提交）
  *
- * @return int32_t 操作状态
- *              - AXK_OK: 校准成功
- *              - AXK_ERR_STATE: 仍有通道导通，或 ADC 未初始化
- *              - AXK_ERR_TIMEOUT: 采样超时
- * @note  校准期间负载必须全关，否则会把负载电流当作零漂
+ * @return int32_t AXK_OK / AXK_ERR_STATE / AXK_ERR_TIMEOUT / AXK_ERR_RANGE / AXK_ERR_BUSY
+ * @note  校准期间其他任务对 axk_power_ch_set/set_mask 返回 AXK_ERR_BUSY；已发布遥测不受
+ *        中途失败影响。本函数较慢（约 52 ms），仅允许在 pwr_status 上下文执行。
  */
 int32_t axk_power_current_calibrate(void);
 
 /**
- * @brief 读取全部六路电流与外部 ADC 电压（阻塞，约 4 ms）
+ * @brief 读取全部六路电流与外部 ADC 电压（过采样约 65 ms）
  *
  * @param[out] *out     读取结果，不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 读取成功
+ * @return     int32_t   操作状态
+ *              - AXK_OK: 读取成功（含 overrange_mask 标志；满轨读数不用于过流换算）
  *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_STATE: 未初始化
- *              - AXK_ERR_TIMEOUT: 采样超时
- * @note  内部会打开外部 ADC 门控并等待建立时间，只允许在任务上下文调用
+ *              - AXK_ERR_STATE: 未校准 / 驱动未就绪
+ *              - AXK_ERR_TIMEOUT: 任一 ADC 转换超时
+ * @note  只允许 pwr_status 任务独占调用（ADC1 单所有者）。前六路完成后才短暂开 PB0
+ *        采外部 ADC，建立时间用向上取整的 tick 延时；最后一次关闸始终执行。
  */
 int32_t axk_power_current_read_all(axk_power_current_t *out);
 
 /**
- * @brief 读取单路负载电流
+ * @brief 读取某一路零漂电压（由 Q16 零漂码反算，仅显示/诊断用）
  *
- * @param[in]  ch       通道下标，0~5 对应 CH1~CH6
- * @param[out] *ma      负载电流（mA），不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 读取成功
- *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_RANGE: 下标越界
- *              - AXK_ERR_STATE: 未初始化
- *              - AXK_ERR_TIMEOUT: 采样超时
- */
-int32_t axk_power_current_read_ch(uint8_t ch, int32_t *ma);
-
-/**
- * @brief 读取某一路的零漂值
- *
- * @param[in]  ch       通道下标，0~5 对应 CH1~CH6
+ * @param[in]  ch       通道下标 0~5
  * @param[out] *mv      零漂电压（mV），不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 读取成功
- *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_RANGE: 下标越界
- *              - AXK_ERR_STATE: 未初始化（未校准）
+ * @return     int32_t  AXK_OK / AXK_ERR_PARAM / AXK_ERR_RANGE / AXK_ERR_STATE
  */
 int32_t axk_power_current_get_offset(uint8_t ch, uint16_t *mv);
 
-/* 遥测快照：由状态任务写，命令台 / SWD 只读，避免多任务并发驱动 ADC1 */
-extern axk_power_current_t g_axk_telemetry;
-extern volatile uint32_t   g_axk_telemetry_cnt;
+/**
+ * @brief 把一次成功采样原子发布为遥测快照
+ *
+ * @param[in] *sample  已完整填充的采样结果，不可为空
+ * @return     void
+ * @note  写端在临界区内复制 56 B 结构并递增计数、记录时间戳；总线任务只能经由
+ *        axk_power_current_get_snapshot() 读取，禁止直接读 g_axk_telemetry。
+ */
+void axk_power_current_publish(const axk_power_current_t *sample);
 
 /**
- * @brief 请求执行一次零漂校准（任意上下文可调用，只置位不采样）
+ * @brief 获取一致且新鲜的遥测快照副本
+ *
+ * @param[out] *out      快照副本，不可为空
+ * @param[out] *age_ms   可空；距最新发布的毫秒数
+ * @return     int32_t   AXK_OK=有效；AXK_ERR_PARAM；AXK_ERR_STATE=尚未采样；
+ *                       AXK_ERR_TIMEOUT=快照陈旧（采样任务停摆）
+ */
+int32_t axk_power_current_get_snapshot(axk_power_current_t *out, uint32_t *age_ms);
+
+/**
+ * @brief 查询零漂校准是否已有效完成
+ *
+ * @return uint8_t 1=已校准，0=未校准
+ */
+uint8_t axk_power_current_is_calibrated(void);
+
+/**
+ * @brief 请求执行一次零漂校准（任意任务上下文可调用，只置位不采样）
  *
  * @return void
- * @note ADC1 只能有一个所有者：请求由状态任务在采样间隙执行
  */
 void axk_power_current_cal_request(void);
 
 /**
- * @brief 取走校准请求（状态任务调用）
+ * @brief 取走并清除校准请求（原子）
  *
- * @return uint8_t 1 = 有待执行请求，0 = 无
+ * @return uint8_t 1=有待执行请求，0=无
  */
 uint8_t axk_power_current_cal_take(void);
+
+/* SWD 调试观察用快照；运行时代码（DDCP/CLI）必须用 get_snapshot 读取 */
+extern axk_power_current_t g_axk_telemetry;
+extern volatile uint32_t   g_axk_telemetry_cnt;
 
 #endif /* AXK_POWER_CURRENT_H */

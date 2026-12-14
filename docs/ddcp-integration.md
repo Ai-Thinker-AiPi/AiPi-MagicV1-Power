@@ -1,188 +1,103 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 版本 2026-12-11 ｜ 固件侧实现在 `User/axk_power_ddcp.c`，协议实现来自子模块 `third_party/ddcp`
-> 角色：**Power 板 = MCP server（插件端）**，BL618DG = MCP client（设备端）
+> 2026-12-14｜固件 `0.2.0`｜协议子模块 `third_party/ddcp` v1.5.2（4a857de→a03a856 仅文档，无C代码差异）
+> 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
-## 1. 物理层
+## 1. 物理层与会话
 
 | 项 | 值 |
 |---|---|
-| 接口 | USART2（Power 板 PA2=TX / PA3=RX）→ U36-5 = `EXT_TXD`、U36-3 = `EXT_RXD` |
-| 参数 | **115200 8N1，无流控** |
-| 分帧 | 一行一条 JSON，`\n` 结尾；单行 ≤ 512 字节；`\r` 会被忽略 |
-| 禁止 | 总线上不得出现非 JSON 内容（日志走 USART1/PA9） |
+| 接口 | USART2：PA2=TX/PA3=RX → U36-5 EXT_TXD / U36-3 EXT_RXD；115200 8N1，无流控 |
+| 分帧 | 一行一条 JSON，`
+` 结束；≤512 B（不含换行）；`
+` 忽略；纯行首 `{` 才进 DDCP |
+| 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
+| 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-## 2. 会话时序
+时序：`initialize(id=1)` → result（147 B）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2)`
+→ result.tools[8]（**379 B**）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `result:{value:N}`（45–46 B）
+→ `ping(id=4)` → `result:{}`（36 B）。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-```
-client → server : initialize (id=1)
-server → client : result{protocolVersion, capabilities{tools{}}, serverInfo}
-client → server : notifications/initialized          (无 id，不应答)
-client → server : tools/list (id=2)                  → result.tools[15]
-client → server : tools/call (id=3, name="1.1", arguments{value:1})
-server → client : result{value:N}                    （紧凑形态）
-client → server : ping (id=4)                        → result{}
-```
+**异步 TX 队列**：固件应答在 `pwr_bus` 里解析、组装后原子入 768 B TX 环形队列，由 TXE 中断发送后立即返回继续收。
+因此入站无需等 33 ms 应答发完；但 TX 队列满（如主机洪泛大应答）该应答会被丢弃并计 errors，不会返回错误码；
+**主控应严格一问一答**，超时重试，不要把大量 `tools/list` 无间隔压入。`r=`收字节可看入站，`d=req/err/ready` 看统计。
 
-应答时限 100 ms；超时重发一次，**动作必须幂等**（本板 `ch*`/`mask` 都是"设目标状态"，天然幂等）。
-
-## 3. 能力表（`plugin_id = 1`，共 8 条）
-
-> 协议层能力上限是 `AXK_DDCP_TOOLS_MAX = 8`（设备侧注册表只有 8 项），`tools/list` 超过 8 条会被**静默截断**。
-> 所以采用"六路开关 + 一个复用读 + 掩码"的排布，读出量靠入参索引区分。
+## 2. 能力表（plugin_id=1，8 条）
 
 | cap | alias | 入参 value | 出参 value | 说明 |
 |---|---|---|---|---|
-| 1.1–1.6 | `ch1 on/off` … `ch6 on/off` | 1 = 开，0 = 关 | 当前 6 位掩码（bit0=CH1） | 对应 U2…U7（EN：PB7/PB4/PB3/PA10/PA15/PA12） |
-| 1.7 | `read 0-8` | 0–5 = CH1–CH6 电流；6 = 故障标志；7 = 外部 ADC；**8 = 六路插拔位图** | 电流 mA / 0 或 1 / 电压 mV / 位图 | 电流读 250 ms 遥测快照，不触发采样 |
-| 1.8 | `mask 0-63` | 0–63 | 当前掩码 | 一次设定六路（安全息兵用）；>63 返回错误 |
+| 1.1–1.6 | `ch1 on/off`…`ch6 on/off` | 1=开 0=关，其它→-32002 | **软件命令态**6位掩码 | CH1..6 EN：PB7/PB4/PB3/PA10/PA15/PA12 |
+| 1.7 | `read 0-11` | 见下表 | 对应读数 | 只读；不触发ADC，不改变输出 |
+| 1.8 | `mask 0-63` | 目标6位掩码 0–63，>63→-32002 | 应用后命令态掩码 | 一次设六路；**这是写能力，不能当读用** |
 
-`read` 的索引约定：
+### 2.1 只读复用索引（1.7 read）
 
-| value | 返回 | 单位/范围 |
+| value | 返回 | 单位/范围/错误 |
 |---|---|---|
-| 0–5 | CH1–CH6 负载电流 | mA（±32767 饱和） |
-| 6 | U13 AP22814 故障标志 | 0 正常 / 1 故障（低有效已反相） |
-| 7 | 外部 ADC 还原电压 | mV（1:1 分压，实际输入 = 采样 ×2） |
-| 8 | 六路插拔位图 | bit0…bit5 = CH1…CH6，1 = 有设备接入 |
+| 0–5 | CH1–CH6 负载电流（已校准零漂并物理换算） | int16 mA 四舍五入；快照陈旧/未采样/该路ADC满轨→**-32005**（不当有效电流） |
+| 6 | U13 AP22814 FLG，低有效已反相 | 0=正常或VBUS不在位；1=VBUS在位且U13过流/过温；**只覆盖U13，不覆盖六路** |
+| 7 | 外部ADC输入电压（R40/R41 1:1还原） | int16 mV；未采样/陈旧/外部ADC正满轨→-32005 |
+| 8 | 负载在位位图（电流阈值推断） | bit0..5=CH1..6；需遥测快照有效，否则-32005 |
+| 9 | **软件命令态掩码（只读）** | bit0..5；这是 `pwr mask` 应调用的索引（不是写能力1.8！） |
+| 10 | ADC 正满轨位图 | bit0..5=六路电流，bit6=外部ADC；需快照有效，否则-32005 |
+| 11 | 健康位图 | 见§2.2；无需遥测快照（用于诊断） |
+| 其它 | — | -32002（范围错），不改状态 |
 
-### 3.6 主动上报：有设备接入
+#### 2.2 健康位（read index 11）
 
-任何一路电流 **> 7 mA** 时，固件立即主动上报一条事件（不等设备轮询）：
-
-```
-{"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.3","value":1}}   ← 接入
-{"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.3","value":0}}   ← 拔出
-```
-
-| 项 | 值 |
-|---|---|
-| 接入门限 | > **7 mA**（单次采样即触发，不延迟） |
-| 拔出门限 | < 5 mA **连续 2 s**（8 次采样）才判拔出，避免负载电流断续造成抖动 |
-| 上报位置 | 事件名用该路的工具号 `1.1`…`1.6`，`value` 1=接入 / 0=拔出 |
-| 延迟 | 采样到即挂起，总线任务下一轮（≤2 ms）发出，整体 ≤250 ms |
-| 频率 | 只在边沿发一次，远低于协议 10 Hz 上限 |
-
-通道与采样一一对应（已按网表核对）：
-
-| 通道 | 使能引脚 | 电流采样脚 |
+| 位 | 名称 | 含义 |
 |---|---|---|
-| CH1 | PB7 | PA0（ADC_IN0） |
-| CH2 | PB4 | PB1（ADC_IN9） |
-| CH3 | PB3 | PA7（ADC_IN7） |
-| CH4 | PA10 | PA6（ADC_IN6） |
-| CH5 | PA15 | PA5（ADC_IN5） |
-| CH6 | PA12 | PA4（ADC_IN4） |
+| bit0 | CLOCK_HSI | 1=HSE 不可用，已回落内部 HSI（精度/温漂变差，UART可能仍正常，应告警） |
+| bit1 | USB_PRESENT | 1=PB5分压节点高（USB VBUS 在位）；FLG只在此时解释 |
+| bit2 | CAL_OK | 1=零漂校准有效 |
+| bit3 | TELEMETRY_OK | 1=遥测快照存在且未陈旧（<750 ms） |
+| bit4 | ADC_OK | 1=ADC1 初始化/硬件校准完成 |
+| bit5 | U13_FAULT | 1=VBUS在位且U13 FLG低（故障） |
 
-## 3.5 报文形状（实测，v1.4.0 解析器）
+### 2.3 负载在位事件（不是物理插拔检测）
 
-`tools/call` 的 `value` 只从 `params.arguments.value` 或 `params.value` 取；下面是逐条实测结果：
-
-| 主机发送形状 | 结果 | 备注 |
-|---|---|---|
-| `{"params":{"name":"1.1","arguments":{"value":1}}}` | ✅ value=1 | **标准写法，推荐** |
-| `{"params":{"name":"1.1","value":1}}` | ✅ value=1 | 也接受（兼容松散写法） |
-| `{"params":{"name":"1.1"}}` | ✅ `-32602 missing arguments.value`，**不执行** | v1.5.0 起（此前会当 0 关断） |
-| `{"params":{"name":"1.1","arguments":{}}}` | ✅ `-32602`，不执行 | 同上 |
-| `{"params":{"name":"1.1","arguments":{"value":0}}}` | ✅ 执行，回 `{"value":0}` | 显式 0 仍正常关断 |
-| `{"params":{"name":"1.1","arguments":1}}` | ✅ `-32602 invalid params` | `arguments` 必须是对象 |
-| `value` 为 40000（超 int16） | ✅ `-32602 invalid params` | v1.5.0 起（此前静默） |
-| `name` 写成 `"1 .1"`（含空格） | ✅ `-32602 invalid params` | v1.5.0 起（此前静默） |
-| 语法错（`{"id":12,"method":`） | ✅ `-32700 parse error`，**回显 id** | v1.5.0 起（此前静默） |
-| `value` 为 -1 | ✅ 透传 | 本固件按越界回 `-32002` |
-
-**结论（给主板驱动）**
-
-1. 永远带 `"arguments":{"value":N}`，N 必须落在 int16（v1.5.0 起缺参会明确报 `-32602`）；
-2. 收到 `-32602` 说明组包有问题，**不要重发**，先修报文；
-3. 只有"完全取不到 id"的语法错才会静默；带 id 的错误都会回码，按码处理即可。
-
-## 3.7 报文尺寸实测（512 B 行上限）
-
-本板只暴露 8 条能力，单条应答离 512 B 很远，尺寸不是当前瓶颈：
-
-| 报文 | 实测字节 | 距 512 B 余量 |
-|---|---|---|
-| `initialize` 应答 | **147 B** | 365 B |
-| `tools/list` 应答（8 条，带参数域描述） | **378 B** | 134 B |
-| `tools/call` 应答 | **45–46 B** | 466 B |
-| `ping` 应答 | **36 B** | 476 B |
-| `notifications/event` | **82 B** | 430 B |
-| 客户端 `tools/call` 请求（参考） | **94 B** | — |
-
-> 结论：`tools/list` 是唯一接近上限的报文（74%）。若将来要加 `inputSchema`（每条约 +60 B），
-> 8 条会到约 860 B，必然超限——那时只能减条数或分页，不能靠调大 `AXK_DDCP_LINE_MAX`（对端写死 512）。
-
-**2026-12-11 实测的一次完整交互**（主控发 `1.1 value=1`，负载 >7 mA 触发插拔事件）：
-
+完成后（`notifications/initialized`）才主动发送；握手前发生的边沿也会入队，握手后补发当前状态：
 ```
-[BUS] rx 94B: {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"1.1","arguments":{"value":1}}}
-[BUS] tx 82B: {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.1","value":1}}
-[BUS] rx 94B: {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"1.1","arguments":{"value":1}}}
-[BUS] tx 45B: {"jsonrpc":"2.0","id":6,"result":{"value":1}}
+{"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":1}}  // N=CH1..6 负载在位
+{"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":0}}  // 负载不在位
 ```
+`I>7 mA` 立即置位（单次无额外去抖，浪涌可能误触发）；`I<5 mA`连续8次(≈2 s)清位；5~7 mA保持。
+**关闭通道→电流0→2 s后也会报0**；<7 mA 轻载不触发。它是“负载吸收电流超阈值”的近似，不是物理插拔识别；
+主控应结合命令态/时间解释。事件一帧82 B；每通道挂起覆盖为最新带内值，总线任务每5ms轮询发一条。
 
-## 4. 错误约定（本固件当前行为）
+## 3. 错误约定（v1.3.0起业务错误区间）
 
-DDCP **v1.3.0 起**支持服务端错误区间 `-32001..-32099`，插件 `exec` 返回这些码会**原样透传**；
-其它负值统一归一到 `-32603`。本固件已按此约定返回：
-
-| 情况 | 应答 | 设备侧建议动作 |
+| 情况 | error.code | 设备侧建议 |
 |---|---|---|
-| 未知工具名（本插件号内） | `-32601 unknown tool` | 别再试 |
-| 入参越界（`ch 值=2`、`mask=64`、`read 索引=9`） | **`-32002 rejected`**（`AXK_DDCP_E_APP_RANGE`） | 修正参数后再试 |
-| 驱动未初始化 / 硬件拒绝 | **`-32005`**（`AXK_DDCP_E_APP_FAULT`） | 稍后重试或报警 |
-| 非法 JSON / 缺 `method` | `-32700` / `-32600`，计入 `errors`，通常无应答（无 id 可回） | 检查组包 |
-| 未知 method | `-32601 method not found` | 别再试 |
-| **工具名不是本插件号**（如 `2.1`） | **静默，不应答**（v1.4.0 多插件共总线规则） | 由被寻址插件应答，勿误判超时 |
+| 未知工具名（本插件号内） | -32601 | 不重试 |
+| 入参越界(ch值=2、mask=64、read=12) | **-32002** | 修正参数 |
+| 校准锁定期间 ch/mask 写入 | **-32003** | 稍后重试/保持安全态（最长校准约52ms） |
+| 驱动未初始化、采样陈旧/未就绪、ADC饱和/写失败 | **-32005** | 报警/查健康(read11)和满轨(read10) |
+| 非法 JSON/参数类型/缺value | -32700/-32602（能取id则回显） | 修报文不重发 |
+| 未知 method | -32601 | 不重试 |
+| 工具名不是本插件号(如2.1) | 静默 | 勿当故障，由目标插件应答 |
 
-## 5. 观测点（不用抓包也能看总线是否通）
+## 4. 测量精度与饱和规则（固件0.2.0）
 
-USART1 日志每 250 ms 一行（联调期 4 Hz，约占 5% 波特率带宽），末尾带 DDCP 统计：
+- V+=5 V 时 INA180A3 输出摆幅可到约4.97 V，但 MCU ADC 最大3.3 V；因此 **ADC码到4095即饱和**。固件把该路
+  `overrange_mask` 置位并使1.7 read对应项回 -32005，不把3.3 V当有效电流（最大有效读数约3.29 A<饱和）。
+- 换算：`I = (Vout−Vzero)/(Rshunt×G)`，`Rshunt=10 mΩ`、`G=100 V/V`、`VREF=3300 mV`、`ADC满量程4096码`；
+  每路256次过采样后Q16平均再换算，详见 [firmware.md](firmware.md)。电流值**未经逐板两点标定**，绝对误差不要当计量级。
+- 采样节拍：`pwr_status` 每250ms起点一次（`vTaskDelayUntil`），6路+外ADC过采样约65ms；因此 `read` 是
+  **最近一次250ms周期快照**，不是即时触发；快照年龄>750ms返回-32005。低于250ms的瞬态/短路不由软件捕获。
+- 看门狗：双任务存活+IWDG约2s；连续8次采样失败或在复位前不喂狗，硬件复位后所有通道默认关断。
 
+## 5. 联调观测
+
+USART1 250ms日志（115200只发；带宽远低于10%，长trace会额外占）：
 ```
-[PWR] m=00 f=0 I=0,0,0,0,0,0 e=7/14 d=<请求数>/<错误数>/<已握手> r=<收字节>
-      m=掩码 f=故障 I=CH1..6电流(mA) e=外部ADC/还原(mV) d=DDCP统计 r=RX字节
-      丢弃计数非 0 时行尾会追加 ` x=<丢弃行数>`；整行约 47 B
+[PWR] m=00 f=0 I=0,0,0,0,0,0 e=7/14 o=00 d=0/0/0 r=0
+  m=命令态掩码 f=U13故障 I=计算电流mA e=外部ADC/还原mV o=ADC满轨位图 d=DDCP req/err/ready r=RX字节 x=丢弃(若有)
 ```
+- `d=0/0/0`且`r`不增：无报文进来，查接线/波特率/RX。
+- `d`增长、ready=1：会话正常；`errors`增长查JSON/队列满/失败。
+- `r`增长但req不增：分帧丢行，`x`及`read11`健康状态检查；半行超时20ms或超512B会丢整行。
 
-- `ddcp=0/0/0`：没有任何报文进来（检查接线/波特率）；
-- `ddcp` 请求数增长、`已握手=1`：会话正常；
-- 错误数增长：报文被拒（多半是 JSON 格式或能力名不对）。
-
-## 6. 联调步骤
-
-**方式 A：PC 客户端（BL618 驱动未就绪时先用这个）**
-
-```bash
-sudo python3 tools/ddcp_client.py --port /dev/ttyACM0          # 只写 0，安全
-sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 --enable-ch   # 会真的拉高通道
-```
-脚本会跑：`initialize → notifications/initialized → tools/list → ping → 8 条 tools/call → 负例`，
-逐条打印应答；它同时是 BL618 侧驱动的参考实现。
-
-**方式 B：BL618DG 驱动**
-
-按第 2 节时序实现即可，注意事项：
-1. 每次 `tools/call` 只发 `{"value": N}`，不要带 `inputSchema` 之类多余字段；
-2. `id` 必须是整数且原样回显匹配；超时（100 ms）用**同 id 同参数**重发；
-3. 收到非 `{` 开头的行要丢弃（过渡期总线上可能还有台架命令台的 ASCII 应答）；
-4. 握手前发 `tools/call` 也能执行（本实现不强制），但建议按规范先握手。
-
-## 6.5 上游待办（已在 DDCP 仓库提 issue）
-
-| issue | 内容 | 对本板的影响 |
-|---|---|---|
-| [#1](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/1) | 缺 `arguments.value` 被当成 0 | ✅ **v1.5.0 已修**：缺参回 `-32602` 且不调用 `exec`；显式 0 不受影响 |
-| [#2](https://github.com/Ai-Thinker-AiPi/AiPi-Magic-DDCP/issues/2) | 结构/参数非法但 `id` 明确时无应答 | ✅ **v1.5.0 已修**：新增 `axk_ddcp_parse_diag()`，回 `-32700`/`-32602` 并回显 id |
-
-两个修复都用 `tools/ddcp_selftest/run.sh` 固化成回归用例（缺参、参数类型错、语法错）。
-
-## 7. 已知限制
-
-| # | 项 | 说明 |
-|---|---|---|
-| ① | 台架命令台仍在同一总线 | 过渡期并存：`{` 开头走 DDCP，其余走 ASCII 命令；量产前 `AXK_CONSOLE_ENABLE=0` |
-| ② | 电流是 250 ms 快照 | `read 0~5` 返回最近一次采样的值（非即时）；要更快需改采样周期 + 事件上报（≤10 Hz） |
-| ③ | 超量程无钳位 | >2 A 时读数继续上涨（SY6280 自身限流），固件不置 over 标志 |
-| ④ | 事件已实现 | 有设备接入（>7 mA）走 §3.6 主动上报；未握手前不主动发 |
+PC客户端（主机，不改固件）：`sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 [--enable-ch]`。
+默认写0安全；`--enable-ch`会真的拉高通道。BL618侧参考 `app/power/axk_power_cli.c`（真实8能力）。
+旧的 `firmware/power/power_plugin.c`（4条旧 `power.*`）已废弃，见主控仓 README 注记，不再作为协议依据。

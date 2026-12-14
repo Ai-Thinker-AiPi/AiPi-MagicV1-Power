@@ -1,8 +1,8 @@
 /**
  * @file    axk_power_adc.c
- * @brief   ADC 硬件驱动实现（ADC1 单次软件触发 + 算术平均）
+ * @brief   ADC 硬件驱动实现：最大采样时间、官方校准补偿、过采样与门控
  * @author  Ai-Thinker AiPi
- * @date    2026-12-11
+ * @date    2026-12-14
  */
 
 #include "axk_power_adc.h"
@@ -17,8 +17,9 @@ typedef struct {
 } axk_adc_ch_t;
 
 /**
- * @note 顺序必须与业务层下标一致：
- *       0~5 = CH1~CH6 电流（PA0 / PB1 / PA7 / PA6 / PA5 / PA4），6 = 外部 ADC（PA1）
+ * @note 顺序与业务层下标一致：0~5=CH1~CH6 电流；6=外部 ADC。
+ *       采样电阻 10 mΩ、INA180A3 增益 100；V+ 接板上 +5V，输出摆幅线性区到 4.97 V，
+ *       但 MCU ADC 输入上限 3.3 V，因此由 4095 饱和标志通知上层，绝不把饱和码当真实电流。
  */
 static const axk_adc_ch_t s_axk_adc_ch[AXK_BOARD_ADC_NUM] = {
     { ADC_Channel_0, GPIOA, GPIO_Pin_0 },
@@ -30,21 +31,26 @@ static const axk_adc_ch_t s_axk_adc_ch[AXK_BOARD_ADC_NUM] = {
     { ADC_Channel_1, GPIOA, GPIO_Pin_1 },
 };
 
+static int16_t s_axk_adc_cal;       /**< WCH 芯片校准偏移，加到每次转换码 */
 static uint8_t s_axk_adc_inited;    /**< 初始化标志 */
 
 /**
- * @brief 选通道并转换一次（内部使用，已保证入参有效）
+ * @brief 选通一个 ADC 通道并转换一次，再应用芯片校准偏移
  *
  * @param[in]  adc_channel  ADC 通道号
- * @param[out] *raw         12 位原始值，不可为空
+ * @param[out] *code        12 位校准后转换码，不可为空
+ * @param[out] *saturated   可空；正满轨时置位
  * @return     int32_t      操作状态
  *              - AXK_OK: 转换完成
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
- * @note  采样时间取 239.5 周期，兼顾 INA180 输出的低阻抗与分压网络的高阻抗
+ * @note  采样时间固定为器件最长档 239.5 周期；Get_CalibrationValue 的偏移按官方示例
+ *        加到码值上，0/4095 与溢出做钳位，避免把硬件校准误差留在电流读数内。
  */
-static int32_t axk_adc_convert_raw(uint8_t adc_channel, uint16_t *raw)
+static int32_t axk_adc_convert_channel(uint8_t adc_channel, uint16_t *code, uint8_t *saturated)
 {
     uint32_t guard = 200000U;
+    uint16_t raw;
+    int32_t  corrected;
 
     ADC_RegularChannelConfig(ADC1, adc_channel, 1, ADC_SampleTime_239Cycles5);
     ADC_ClearFlag(ADC1, ADC_FLAG_EOC);
@@ -56,19 +62,40 @@ static int32_t axk_adc_convert_raw(uint8_t adc_channel, uint16_t *raw)
         }
     }
 
-    *raw = ADC_GetConversionValue(ADC1);
+    raw = ADC_GetConversionValue(ADC1);
+    corrected = (int32_t)raw + (int32_t)s_axk_adc_cal;
+    if (saturated != NULL) {
+        *saturated = 0U;
+    }
+    if (raw == 0U) {
+        corrected = 0;
+    } else if (raw >= (uint16_t)AXK_BOARD_ADC_MAX_CODE) {
+        corrected = (int32_t)AXK_BOARD_ADC_MAX_CODE;
+        if (saturated != NULL) {
+            *saturated = 1U;
+        }
+    } else if (corrected <= 0) {
+        corrected = 0;
+    } else if (corrected >= (int32_t)AXK_BOARD_ADC_MAX_CODE) {
+        corrected = (int32_t)AXK_BOARD_ADC_MAX_CODE;
+        if (saturated != NULL) {
+            *saturated = 1U;
+        }
+    }
+    *code = (uint16_t)corrected;
 
     return AXK_OK;
 }
 
 /**
- * @brief 初始化 ADC1 与模拟输入引脚，并完成自校准
+ * @brief 初始化 ADC1 与模拟输入引脚，并完成硬件校准
  *
  * @return int32_t 操作状态
  *              - AXK_OK: 初始化成功
  *              - AXK_ERR_TIMEOUT: 自校准超时
- * @note  ADC 时钟取 PCLK2/8（120 MHz 主频 → PCLK2 60 MHz → ADC 7.5 MHz），单次软件触发；
- *        外部 ADC 门控（PB0）初始化为关断
+ * @note  ADC 时钟 = PCLK2(60 MHz)/8 = 7.5 MHz，在该频率下用最长 239.5 周期采集；
+ *        ADC_ResetCalibration 后用 WCH 的 Get_CalibrationValue 取本次芯片校准补偿，
+ *        再打开 ADC 内部缓冲（官方示例流程）。外部门控 PB0 默认拉低关断。
  */
 int32_t axk_power_adc_init(void)
 {
@@ -79,10 +106,9 @@ int32_t axk_power_adc_init(void)
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB | RCC_APB2Periph_ADC1, ENABLE);
 
-    /* ADC 时钟不得超过 14 MHz：120 MHz / 2 / 8 = 7.5 MHz */
+    /* 7.5 MHz 是当前 60 MHz PCLK2 下允许的最慢 ADC 时钟，配合最大采样周期最大化建立时间 */
     RCC_ADCCLKConfig(RCC_PCLK2_Div8);
 
-    /* 模拟输入脚 */
     cfg.GPIO_Speed = GPIO_Speed_50MHz;
     cfg.GPIO_Mode  = GPIO_Mode_AIN;
     for (idx = 0U; idx < AXK_BOARD_ADC_NUM; idx++) {
@@ -90,7 +116,7 @@ int32_t axk_power_adc_init(void)
         GPIO_Init(s_axk_adc_ch[idx].port, &cfg);
     }
 
-    /* 外部 ADC 门控：默认关断，避免常态给分压网络加电 */
+    /* 外部 ADC 门控：默认关断，先写 ODR 再切推挽，避免上电毛刺 */
     GPIO_ResetBits(AXK_BOARD_EXP_EN_PORT, AXK_BOARD_EXP_EN_PIN);
     cfg.GPIO_Pin  = AXK_BOARD_EXP_EN_PIN;
     cfg.GPIO_Mode = GPIO_Mode_Out_PP;
@@ -103,13 +129,12 @@ int32_t axk_power_adc_init(void)
     adc.ADC_ExternalTrigConv   = ADC_ExternalTrigConv_None;
     adc.ADC_DataAlign          = ADC_DataAlign_Right;
     adc.ADC_NbrOfChannel       = 1U;
-    adc.ADC_OutputBuffer       = ADC_OutputBuffer_Disable;
-    adc.ADC_Pga                = ADC_Pga_1;
+    adc.ADC_OutputBuffer       = ADC_OutputBuffer_Disable;   /* 校准期间关闭内部缓冲 */
+    adc.ADC_Pga                = ADC_Pga_1;                  /* 不放大，保留 INA180 的 0~3.3 V 信号 */
     ADC_Init(ADC1, &adc);
 
     ADC_Cmd(ADC1, ENABLE);
 
-    /* 自校准：复位校准 → 等待完成 → 启动校准 → 等待完成 */
     ADC_ResetCalibration(ADC1);
     guard = 200000U;
     while (ADC_GetResetCalibrationStatus(ADC1) == SET) {
@@ -117,7 +142,6 @@ int32_t axk_power_adc_init(void)
             return AXK_ERR_TIMEOUT;
         }
     }
-
     ADC_StartCalibration(ADC1);
     guard = 200000U;
     while (ADC_GetCalibrationStatus(ADC1) == SET) {
@@ -126,6 +150,9 @@ int32_t axk_power_adc_init(void)
         }
     }
 
+    /* WCH 官方流程：校准后取该芯片的偏移补偿值，然后打开内部缓冲 */
+    s_axk_adc_cal = Get_CalibrationValue(ADC1);
+    ADC_BufferCmd(ADC1, ENABLE);
     s_axk_adc_inited = 1U;
 
     return AXK_OK;
@@ -134,16 +161,17 @@ int32_t axk_power_adc_init(void)
 /**
  * @brief 单次转换一路模拟量
  *
- * @param[in]  idx      模拟量下标：0~5 = CH1~CH6 电流，6 = 外部 ADC
- * @param[out] *raw     12 位原始值，不可为空
- * @return     int32_t  操作状态
+ * @param[in]  idx       模拟量下标：0~5=CH1~CH6 电流，6=外部 ADC
+ * @param[out] *raw      12 位校准后转换码，不可为空
+ * @param[out] *saturated 可空；正满轨时置 1
+ * @return     int32_t   操作状态
  *              - AXK_OK: 转换完成
  *              - AXK_ERR_PARAM: 指针为空
  *              - AXK_ERR_RANGE: 下标越界
  *              - AXK_ERR_STATE: 未初始化
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
  */
-int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw)
+int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw, uint8_t *saturated)
 {
     if (raw == NULL) {
         return AXK_ERR_PARAM;
@@ -155,54 +183,81 @@ int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw)
         return AXK_ERR_STATE;
     }
 
-    return axk_adc_convert_raw(s_axk_adc_ch[idx].adc_channel, raw);
+    return axk_adc_convert_channel(s_axk_adc_ch[idx].adc_channel, raw, saturated);
 }
 
 /**
- * @brief 平均转换一路模拟量
+ * @brief 连续多次转换一路并返回校准后码值的累加和
  *
- * @param[in]  idx      模拟量下标：0~5 = CH1~CH6 电流，6 = 外部 ADC
- * @param[in]  cnt      采样次数，1~AXK_ADC_AVG_MAX
- * @param[out] *raw     平均后的 12 位原始值，不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 转换完成
+ * @param[in]  idx       模拟量下标 0~6
+ * @param[in]  cnt       转换次数，1~AXK_ADC_AVG_MAX
+ * @param[out] *sum      12 位校准后码值累加和，不可为空
+ * @param[out] *saturated 可空；出现正满轨样本时置 1
+ * @return     int32_t   操作状态
+ *              - AXK_OK: 成功
  *              - AXK_ERR_PARAM: 指针为空
  *              - AXK_ERR_RANGE: 下标或次数越界
  *              - AXK_ERR_STATE: 未初始化
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
- * @note  算术平均，不做中值滤波；调用方按需要决定次数
+ * @note  切换通道后的第一次转换丢弃，消除 ADC 采样电容对上一路的残留；后续 cnt 次
+ *        再累加。满轨样本按 4095 累加但仍置 saturated，上层必须拒绝将其换算成电流。
  */
-int32_t axk_power_adc_read_avg(uint8_t idx, uint8_t cnt, uint16_t *raw)
+int32_t axk_power_adc_read_sum(uint8_t idx, uint16_t cnt, uint32_t *sum, uint8_t *saturated)
 {
-    uint32_t sum = 0UL;
+    uint32_t acc = 0UL;
     uint16_t value = 0U;
+    uint8_t  ch_sat = 0U;
+    uint8_t  sat_any = 0U;
     int32_t  ret;
-    uint8_t  loop;
+    uint16_t loop;
+    uint8_t  channel;
 
-    if (raw == NULL) {
+    if (sum == NULL) {
         return AXK_ERR_PARAM;
     }
-    if (idx >= AXK_BOARD_ADC_NUM) {
-        return AXK_ERR_RANGE;
-    }
-    if ((cnt == 0U) || (cnt > AXK_ADC_AVG_MAX)) {
+    if ((idx >= AXK_BOARD_ADC_NUM) || (cnt == 0U) || (cnt > AXK_ADC_AVG_MAX)) {
         return AXK_ERR_RANGE;
     }
     if (s_axk_adc_inited == 0U) {
         return AXK_ERR_STATE;
     }
 
+    channel = s_axk_adc_ch[idx].adc_channel;
+    (void)axk_adc_convert_channel(channel, &value, &ch_sat);   /* 丢弃换道首样 */
     for (loop = 0U; loop < cnt; loop++) {
-        ret = axk_adc_convert_raw(s_axk_adc_ch[idx].adc_channel, &value);
+        ret = axk_adc_convert_channel(channel, &value, &ch_sat);
         if (ret != AXK_OK) {
             return ret;
         }
-        sum += (uint32_t)value;
+        acc += (uint32_t)value;
+        sat_any |= ch_sat;
+    }
+    *sum = acc;
+    if (saturated != NULL) {
+        *saturated = sat_any;
     }
 
-    *raw = (uint16_t)(sum / (uint32_t)cnt);
-
     return AXK_OK;
+}
+
+/**
+ * @brief 查询 ADC 是否初始化完成
+ *
+ * @return uint8_t 1=已初始化，0=未初始化
+ */
+uint8_t axk_power_adc_is_ready(void)
+{
+    return s_axk_adc_inited;
+}
+
+/**
+ * @brief 读取芯片 ADC 硬件校准补偿值
+ *
+ * @return int16_t 写入每次转换码的偏移
+ */
+int16_t axk_power_adc_get_calibration(void)
+{
+    return s_axk_adc_cal;
 }
 
 /**
@@ -230,23 +285,4 @@ int32_t axk_power_adc_exp_gate(uint8_t on)
     }
 
     return AXK_OK;
-}
-
-/**
- * @brief 原始值折算为毫伏
- *
- * @param[in]  raw      12 位原始值
- * @return     uint16_t 电压（mV）
- * @note  定点换算：raw × 3300 / 4095，用 32 位中间量避免溢出
- */
-uint16_t axk_power_adc_to_mv(uint16_t raw)
-{
-    uint32_t value = (uint32_t)raw;
-
-    value = (value * AXK_BOARD_ADC_VREF_MV) / AXK_BOARD_ADC_FULL_SCALE;
-    if (value > 0xFFFFUL) {
-        value = 0xFFFFUL;
-    }
-
-    return (uint16_t)value;
 }

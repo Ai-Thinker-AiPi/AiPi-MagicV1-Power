@@ -32,14 +32,23 @@ typedef enum {
 #define AXK_BOARD_ADC_NUM           7U      /**< 模拟量路数：6 路电流 + 1 路外部 ADC */
 #define AXK_BOARD_ADC_EXP_IDX       6U      /**< 外部 ADC 在采样数组中的下标 */
 
-#define AXK_BOARD_ADC_FULL_SCALE    4095U   /**< 12 位 ADC 满量程 */
-#define AXK_BOARD_ADC_VREF_MV       3300U   /**< ADC 参考电压（mV） */
+#define AXK_BOARD_ADC_FULL_SCALE    4096U   /**< 12 位 ADC 转换码总数，LSB=VREF/4096 */
+#define AXK_BOARD_ADC_MAX_CODE      4095U   /**< 12 位 ADC 饱和码（不能当有效读数） */
+#ifndef AXK_BOARD_ADC_VREF_MV
+#define AXK_BOARD_ADC_VREF_MV       3300U   /**< ADC 参考 VDDA 标称值（mV）；可按万用表实测覆盖 */
+#endif
 
 /**
- * @note 电流换算：分流电阻 10 mΩ × INA180A3 增益 100 = 1 V/A，
- *       即 1 mV 采样电压对应 1 mA 负载电流，固件直接用 mV 当作 mA。
+ * @note 电流换算见 axk_power_math.c：I = (Vout−Vzero) / (Rshunt × Gain)。
+ *       BOM：R22 等为 RE1206F1R010 10 mΩ ±1%；U23 等为 INA180A3IDBVR，增益 100 V/V。
+ *       INA180 的 V+ 接 +5V，输出经 1 kΩ 与 100 nF 网络进 MCU 的 ADC 引脚，无外部增益网络。
  */
-#define AXK_BOARD_CURRENT_MV_PER_MA 1U
+#ifndef AXK_BOARD_SHUNT_MOHM
+#define AXK_BOARD_SHUNT_MOHM        10U     /**< 可按实测分流电阻覆盖（标称10 mΩ ±1%） */
+#endif
+#ifndef AXK_BOARD_INA_GAIN
+#define AXK_BOARD_INA_GAIN          100U    /**< INA180A3 增益 100 V/V */
+#endif
 
 /**
  * @note 外部 ADC 经 R40/R41（10 kΩ 各一）1:1 分压，实际输入电压 = 采样值 × 2。

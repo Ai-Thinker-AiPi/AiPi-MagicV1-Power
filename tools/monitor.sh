@@ -37,13 +37,14 @@ while 1
   monitor resume
   shell sleep ${INTERVAL}
   monitor halt
-  printf "MASK=0x%x FLG=%d CNT=%u MA=%d,%d,%d,%d,%d,%d EXPIN=%u\n", \\
+  printf "MASK=0x%x FLG_RAW=%d CNT=%u MA=%d,%d,%d,%d,%d,%d EXPIN=%u OVF=0x%02x\n", \\
     (unsigned)s_axk_ch_mask, \\
     ((*(unsigned int *)0x40010C08 >> 6) & 1u) ? 0 : 1, \\
     (unsigned)g_axk_telemetry_cnt, \\
     g_axk_telemetry.ma[0], g_axk_telemetry.ma[1], g_axk_telemetry.ma[2], \\
     g_axk_telemetry.ma[3], g_axk_telemetry.ma[4], g_axk_telemetry.ma[5], \\
-    (unsigned)g_axk_telemetry.exp_input_mv
+    (unsigned)g_axk_telemetry.exp_input_mv, \\
+    (unsigned)g_axk_telemetry.overrange_mask
 end
 GDBEOF
 

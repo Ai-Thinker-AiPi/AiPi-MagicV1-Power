@@ -153,7 +153,10 @@ int32_t axk_clock_init(void)
  */
 axk_clock_src_t axk_clock_get_src(void)
 {
-    if ((RCC->CFGR0 & RCC_PLLSRC) != 0U) {
+    uint32_t cfgr = RCC->CFGR0;
+
+    /* 必须同时看 SWS 实际状态与 PLL 源：仅看 PLLSRC 会把“请求用 HSE 但未切过去”误报。 */
+    if (((cfgr & RCC_SWS) == RCC_SWS_PLL) && ((cfgr & RCC_PLLSRC) != 0U)) {
         return AXK_CLOCK_SRC_HSE;
     }
 

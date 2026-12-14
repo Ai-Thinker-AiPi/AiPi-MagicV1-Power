@@ -1,9 +1,11 @@
 /**
  * @file    axk_power_current.c
- * @brief   电流读取驱动实现
+ * @brief   电流驱动实现：零漂校准、过采样原码、INA180 物理量换算与原子遥测
  * @author  Ai-Thinker AiPi
- * @date    2026-12-11
+ * @date    2026-12-14
  */
+
+#include <string.h>
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -11,125 +13,163 @@
 #include "axk_power_adc.h"
 #include "axk_power_ch.h"
 #include "axk_power_current.h"
+#include "axk_power_math.h"
 
-static uint16_t s_axk_cur_offset[AXK_CURRENT_CH_NUM];
-static volatile uint8_t s_axk_cal_req;              /**< 1 = 有待执行的零漂校准请求 */   /**< 逐路零漂（mV） */
-static uint8_t  s_axk_cur_inited;                       /**< 校准完成标志 */
+axk_power_current_t g_axk_telemetry;             /**< 最近一次采样（供 SWD 观察，读取须走快照 API） */
+volatile uint32_t g_axk_telemetry_cnt;           /**< 成功发布计数，SWD 心跳用 */
+
+static uint32_t s_axk_zero_q16[AXK_CURRENT_CH_NUM]; /**< 每路零电流平均 ADC 码（Q16） */
+static volatile uint8_t s_axk_cal_req;          /**< 1=有待执行的零漂校准请求 */
+static uint8_t s_axk_cur_inited;                /**< 校准有效标志 */
+static TickType_t s_axk_snapshot_tick;          /**< 最新发布时的 tick */
 
 /**
- * @brief 把采样电压换算成负载电流
+ * @brief 把四舍五入的微伏值转成饱和的毫伏（uint16）
  *
- * @param[in]  mv       采样电压（mV）
- * @param[in]  offset   该路零漂（mV）
- * @return     int32_t  负载电流（mA），最小 0
- * @note  1 mV = 1 mA；小于零漂的读数视为噪声，归零
+ * @param[in] uv 微伏（应 >=0）
+ * @return uint16_t 毫伏，超过 65535 饱和
  */
-static int32_t axk_cur_mv_to_ma(uint16_t mv, uint16_t offset)
+static uint16_t axk_cur_uv_to_mv(uint32_t uv)
 {
-    int32_t delta;
+    uint32_t mv = (uv + 500UL) / 1000UL;
 
-    if (mv <= offset) {
+    return (mv > 0xFFFFUL) ? 0xFFFFU : (uint16_t)mv;
+}
+
+/**
+ * @brief 把微安的带符号电流换算为整数 mA（负值归零）
+ *
+ * @param[in] ua 由 Q16 码差换算出的电流（µA）
+ * @return int32_t 0 或四舍五入后的 mA
+ */
+static int32_t axk_cur_ua_to_ma(int32_t ua)
+{
+    uint32_t positive;
+
+    if (ua <= 0) {
         return 0;
     }
+    positive = ((uint32_t)ua + 500UL) / 1000UL;
 
-    delta = (int32_t)mv - (int32_t)offset;
-
-    return delta / (int32_t)AXK_BOARD_CURRENT_MV_PER_MA;
+    return (positive > 0x7FFFFFFFUL) ? 0x7FFFFFFF : (int32_t)positive;
 }
 
 /**
- * @brief 重新校准零漂（温度漂移后可调用）
+ * @brief 把 Q16 平均 ADC 码换算为平均码（四舍五入）
  *
- * @return int32_t 操作状态
- *              - AXK_OK: 校准成功
- *              - AXK_ERR_STATE: 仍有通道导通，或 ADC 未初始化
- *              - AXK_ERR_TIMEOUT: 采样超时
- * @note  校准期间负载必须全关，否则会把负载电流当作零漂
+ * @param[in] mean_q16 Q16 平均码
+ * @return uint16_t 12 位平均码
  */
-void axk_power_current_cal_request(void)
+static uint16_t axk_cur_mean_q16_to_code(uint32_t mean_q16)
 {
-    s_axk_cal_req = 1U;
+    uint32_t code = (mean_q16 + (AXK_POWER_MATH_Q16_ONE / 2U)) >> 16;
+
+    return (code > AXK_BOARD_ADC_MAX_CODE) ? (uint16_t)AXK_BOARD_ADC_MAX_CODE : (uint16_t)code;
 }
 
 /**
- * @brief 取走校准请求
+ * @brief 申请/持有通道校准锁并执行一次全零漂采集
  *
- * @return uint8_t 1 = 有待执行请求，0 = 无
+ * @return int32_t AXK_OK / AXK_ERR_STATE / AXK_ERR_TIMEOUT / AXK_ERR_RANGE / AXK_ERR_BUSY
+ * @note  先拿锁再全采；偏移存临时数组，全部成功后统一提交，任何失败不写旧值。
+ *        锁期间 pwr_bus 的通道命令被拒绝，保证零漂不会采到负载电流。
  */
-uint8_t axk_power_current_cal_take(void)
-{
-    uint8_t req = s_axk_cal_req;
-
-    s_axk_cal_req = 0U;
-
-    return req;
-}
-
 int32_t axk_power_current_calibrate(void)
 {
-    uint16_t raw = 0U;
-    uint16_t mv  = 0U;
-    int32_t  ret;
+    uint32_t sum;
+    uint32_t mean_q16;
+    uint16_t mv;
+    int32_t  uv;
+    int32_t  rc;
+    uint8_t  sat;
+    uint8_t  temp_ok = 1U;
     uint8_t  ch;
+    uint32_t temp_zero[AXK_CURRENT_CH_NUM];
 
-    /* 前置条件必须由调用方满足：通道驱动已初始化，且六路确实全关。
-     * 这里只**拒绝**，不替调用方关通道——校准顺手切断负载不是固件该做的决定。 */
+    if (axk_power_adc_is_ready() == 0U) {
+        return AXK_ERR_STATE;
+    }
     if (axk_power_ch_is_ready() == 0U) {
         return AXK_ERR_STATE;
     }
-    if (axk_power_ch_get_mask() != 0UL) {
-        return AXK_ERR_STATE;
+
+    rc = axk_power_ch_lock_for_calibration();
+    if (rc != AXK_OK) {
+        return rc;
     }
 
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
-        ret = axk_power_adc_read_avg(ch, AXK_CURRENT_CAL_CNT, &raw);
-        if (ret != AXK_OK) {
-            return ret;
+        rc = axk_power_adc_read_sum(ch, AXK_CURRENT_CAL_CNT, &sum, &sat);
+        if (rc != AXK_OK) {
+            temp_ok = 0U;
+            break;
         }
-        mv = axk_power_adc_to_mv(raw);
+        if (sat != 0U) {
+            rc = AXK_ERR_RANGE;
+            temp_ok = 0U;
+            break;
+        }
+        mean_q16 = axk_power_math_mean_q16(sum, AXK_CURRENT_CAL_CNT);
+        uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
+        if (uv < 0) {
+            uv = 0;
+        }
+        mv = axk_cur_uv_to_mv((uint32_t)uv);
         if (mv > AXK_CURRENT_CAL_MAX_MV) {
-            return AXK_ERR_RANGE;       /* 带载时校准：拒绝写脏零漂 */
+            rc = AXK_ERR_RANGE;       /* 带载校准/异常满轨：拒绝写入 */
+            temp_ok = 0U;
+            break;
         }
-        s_axk_cur_offset[ch] = mv;
+        temp_zero[ch] = mean_q16;
     }
 
-    s_axk_cur_inited = 1U;
+    if (temp_ok != 0U) {
+        /* 本函数会被调度器启动前的 init 调用：不能用依赖 uxCriticalNesting 的
+         * taskENTER_CRITICAL（初值 0xaaaaaaaa），改用保存/恢复 mstatus 的原语。 */
+        uint32_t saved = (uint32_t)portSET_INTERRUPT_MASK_FROM_ISR();
+        (void)memcpy(s_axk_zero_q16, temp_zero, sizeof(temp_zero));
+        s_axk_cur_inited = 1U;
+        portCLEAR_INTERRUPT_MASK_FROM_ISR(saved);
+    }
+    axk_power_ch_unlock_after_calibration();
 
-    return AXK_OK;
+    return (temp_ok != 0U) ? AXK_OK : rc;
 }
 
 /**
- * @brief 初始化电流读取：要求六路通道已全部关断，随后完成零漂校准
+ * @brief 初始化电流读取：要求 ADC 与通道全关，并完成一次零漂校准
  *
- * @return int32_t 操作状态
- *              - AXK_OK: 初始化成功
- *              - AXK_ERR_STATE: ADC 未初始化，或仍有通道处于导通状态
- *              - AXK_ERR_TIMEOUT: 采样超时
- * @note  必须在 axk_power_adc_init() 之后、任何通道打开之前调用
+ * @return int32_t AXK_OK / AXK_ERR_STATE / AXK_ERR_RANGE / AXK_ERR_TIMEOUT / AXK_ERR_BUSY
  */
 int32_t axk_power_current_init(void)
 {
-    /* 先确认 ADC 可用：读一次通道 0，未初始化会直接返回状态错误 */
+    if (axk_power_adc_is_ready() == 0U) {
+        return AXK_ERR_STATE;
+    }
+
     return axk_power_current_calibrate();
 }
 
 /**
- * @brief 读取全部六路电流与外部 ADC 电压（阻塞，约 4 ms）
+ * @brief 读取全部六路电流与外部 ADC 电压（过采样约 65 ms）
  *
  * @param[out] *out     读取结果，不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 读取成功
- *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_STATE: 未初始化
- *              - AXK_ERR_TIMEOUT: 采样超时
- * @note  内部会打开外部 ADC 门控并等待建立时间，只允许在任务上下文调用
+ * @return     int32_t   AXK_OK / AXK_ERR_PARAM / AXK_ERR_STATE / AXK_ERR_TIMEOUT
+ * @note  每路使用 Q16 平均后相减零漂，再按 I=(Vout−Vzero)/(R×G) 换算为 µA/四舍五入 mA。
+ *        内部不发布快照（调用方决定是否成功）；ADC 正满轨时置 overrange_mask 对应位。
+ *        PB0 建立等待用向上取整，1 tick=5 ms，满足 2 ms 要求；任何路径都关闸。
  */
 int32_t axk_power_current_read_all(axk_power_current_t *out)
 {
-    uint16_t raw = 0U;
-    int32_t  ret;
+    uint32_t sum = 0UL;
+    uint32_t mean_q16;
+    int32_t  uv;
+    int32_t  ua;
+    int32_t  delta_q16;
+    int32_t  rc = AXK_OK;
+    uint8_t  sat;
     uint8_t  ch;
-    uint32_t input_mv;
+    TickType_t settle_ticks;
 
     if (out == NULL) {
         return AXK_ERR_PARAM;
@@ -138,88 +178,61 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
         return AXK_ERR_STATE;
     }
 
+    out->overrange_mask = 0U;
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
-        ret = axk_power_adc_read_avg(ch, AXK_CURRENT_AVG_CNT, &raw);
-        if (ret != AXK_OK) {
-            return ret;
+        rc = axk_power_adc_read_sum(ch, AXK_CURRENT_OVERSAMPLE_CNT, &sum, &sat);
+        if (rc != AXK_OK) {
+            return rc;
         }
-        out->raw[ch] = raw;
-        out->mv[ch]  = axk_power_adc_to_mv(raw);
-        out->ma[ch]  = axk_cur_mv_to_ma(out->mv[ch], s_axk_cur_offset[ch]);
+        mean_q16 = axk_power_math_mean_q16(sum, AXK_CURRENT_OVERSAMPLE_CNT);
+        out->raw[ch] = axk_cur_mean_q16_to_code(mean_q16);
+        uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
+        out->mv[ch] = axk_cur_uv_to_mv((uint32_t)(uv > 0 ? uv : 0));
+        delta_q16 = (int32_t)mean_q16 - (int32_t)s_axk_zero_q16[ch];
+        ua = axk_power_math_delta_to_ua(delta_q16, AXK_BOARD_ADC_VREF_MV,
+                                        AXK_BOARD_SHUNT_MOHM, AXK_BOARD_INA_GAIN);
+        out->ma[ch] = axk_cur_ua_to_ma(ua);
+        if (sat != 0U) {
+            out->overrange_mask |= (uint8_t)(1U << ch);
+        }
     }
 
-    /* 外部 ADC：接通分压网络 → 等待建立 → 采样 → 关断 */
+    /* 外部 ADC：接通分压网络 → 至少 2 ms 的整 tick 等待 → 256 次过采样 → 关闸 */
     (void)axk_power_adc_exp_gate(1U);
-    vTaskDelay(pdMS_TO_TICKS(AXK_BOARD_EXP_SETTLE_MS));
-
-    ret = axk_power_adc_read_avg(AXK_BOARD_ADC_EXP_IDX, AXK_CURRENT_AVG_CNT, &raw);
+    /* 200 Hz 下 pdMS_TO_TICKS(2)==0 的回归在此规避：向上取整至少 1 tick（实际 5 ms）。 */
+    settle_ticks = (TickType_t)axk_power_math_ms_to_ticks_ceil(AXK_BOARD_EXP_SETTLE_MS,
+                                                               (uint32_t)configTICK_RATE_HZ);
+    vTaskDelay(settle_ticks);
+    rc = axk_power_adc_read_sum(AXK_BOARD_ADC_EXP_IDX, AXK_CURRENT_OVERSAMPLE_CNT, &sum, &sat);
     (void)axk_power_adc_exp_gate(0U);
-    if (ret != AXK_OK) {
-        return ret;
+    if (rc != AXK_OK) {
+        return rc;
     }
-
-    out->exp_raw = raw;
-    out->exp_mv  = axk_power_adc_to_mv(raw);
-
-    /* 分压比还原，溢出饱和到 65535 mV */
-    input_mv = (uint32_t)out->exp_mv * (uint32_t)AXK_BOARD_EXP_ADC_DIV;
-    out->exp_input_mv = (input_mv > 0xFFFFUL) ? 0xFFFFU : (uint16_t)input_mv;
+    mean_q16 = axk_power_math_mean_q16(sum, AXK_CURRENT_OVERSAMPLE_CNT);
+    out->exp_raw = axk_cur_mean_q16_to_code(mean_q16);
+    uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
+    out->exp_mv = axk_cur_uv_to_mv((uint32_t)(uv > 0 ? uv : 0));
+    /* exp_input_mv = 2×引脚微伏，直接按 2*µV 舍入一次，避免两次舍入 */
+    out->exp_input_mv = axk_cur_uv_to_mv((uint32_t)(uv > 0 ? uv : 0) * 2UL);
+    if (sat != 0U) {
+        out->overrange_mask |= AXK_CURRENT_EXP_OVERRANGE_BIT;
+    }
 
     return AXK_OK;
 }
 
 /**
- * @brief 读取单路负载电流
+ * @brief 读取某一路零漂电压
  *
- * @param[in]  ch       通道下标，0~5 对应 CH1~CH6
- * @param[out] *ma      负载电流（mA），不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 读取成功
- *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_RANGE: 下标越界
- *              - AXK_ERR_STATE: 未初始化
- *              - AXK_ERR_TIMEOUT: 采样超时
- */
-int32_t axk_power_current_read_ch(uint8_t ch, int32_t *ma)
-{
-    uint16_t raw = 0U;
-    uint16_t mv;
-    int32_t  ret;
-
-    if (ma == NULL) {
-        return AXK_ERR_PARAM;
-    }
-    if (ch >= AXK_CURRENT_CH_NUM) {
-        return AXK_ERR_RANGE;
-    }
-    if (s_axk_cur_inited == 0U) {
-        return AXK_ERR_STATE;
-    }
-
-    ret = axk_power_adc_read_avg(ch, AXK_CURRENT_AVG_CNT, &raw);
-    if (ret != AXK_OK) {
-        return ret;
-    }
-
-    mv  = axk_power_adc_to_mv(raw);
-    *ma = axk_cur_mv_to_ma(mv, s_axk_cur_offset[ch]);
-
-    return AXK_OK;
-}
-
-/**
- * @brief 读取某一路的零漂值
- *
- * @param[in]  ch       通道下标，0~5 对应 CH1~CH6
- * @param[out] *mv      零漂电压（mV），不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 读取成功
- *              - AXK_ERR_PARAM: 指针为空
- *              - AXK_ERR_RANGE: 下标越界
- *              - AXK_ERR_STATE: 未初始化（未校准）
+ * @param[in]  ch  通道下标 0~5
+ * @param[out] *mv 零漂电压（mV），不可为空
+ * @return     int32_t AXK_OK / AXK_ERR_PARAM / AXK_ERR_RANGE / AXK_ERR_STATE
  */
 int32_t axk_power_current_get_offset(uint8_t ch, uint16_t *mv)
 {
+    uint32_t mean_q16;
+    int32_t  uv;
+
     if (mv == NULL) {
         return AXK_ERR_PARAM;
     }
@@ -230,7 +243,104 @@ int32_t axk_power_current_get_offset(uint8_t ch, uint16_t *mv)
         return AXK_ERR_STATE;
     }
 
-    *mv = s_axk_cur_offset[ch];
+    mean_q16 = s_axk_zero_q16[ch];
+    uv = axk_power_math_code_q16_to_uv((int32_t)mean_q16, AXK_BOARD_ADC_VREF_MV);
+    *mv = axk_cur_uv_to_mv((uint32_t)(uv > 0 ? uv : 0));
 
     return AXK_OK;
+}
+
+/**
+ * @brief 原子发布一次完整采样到遥测快照
+ *
+ * @param[in] *sample 采样结果，不可为空
+ * @return void
+ * @note  临界区覆盖 56 B 复制、计数递增与 tick 记录；所有读者用同一临界区读副本，
+ *        从根上消除“memcpy 半途被高优先级总线任务抢占”的撕裂快照。
+ */
+void axk_power_current_publish(const axk_power_current_t *sample)
+{
+    if (sample == NULL) {
+        return;
+    }
+
+    taskENTER_CRITICAL();
+    g_axk_telemetry = *sample;
+    g_axk_telemetry_cnt++;
+    s_axk_snapshot_tick = xTaskGetTickCount();
+    taskEXIT_CRITICAL();
+}
+
+/**
+ * @brief 获取一致且新鲜的遥测快照
+ *
+ * @param[out] *out    快照副本，不可为空
+ * @param[out] *age_ms 可空；快照年龄（ms）
+ * @return     int32_t AXK_OK / AXK_ERR_PARAM / AXK_ERR_STATE / AXK_ERR_TIMEOUT
+ */
+int32_t axk_power_current_get_snapshot(axk_power_current_t *out, uint32_t *age_ms)
+{
+    TickType_t age_ticks;
+
+    if (out == NULL) {
+        return AXK_ERR_PARAM;
+    }
+
+    taskENTER_CRITICAL();
+    if (g_axk_telemetry_cnt == 0UL) {
+        taskEXIT_CRITICAL();
+        return AXK_ERR_STATE;
+    }
+    *out = g_axk_telemetry;
+    age_ticks = xTaskGetTickCount() - s_axk_snapshot_tick;
+    taskEXIT_CRITICAL();
+
+    if (age_ms != NULL) {
+        *age_ms = (uint32_t)age_ticks * (uint32_t)portTICK_PERIOD_MS;
+    }
+    if (age_ticks > pdMS_TO_TICKS(AXK_CURRENT_SNAPSHOT_STALE_MS)) {
+        return AXK_ERR_TIMEOUT;
+    }
+
+    return AXK_OK;
+}
+
+/**
+ * @brief 查询零漂校准是否有效
+ *
+ * @return uint8_t 1=已校准，0=未校准
+ */
+uint8_t axk_power_current_is_calibrated(void)
+{
+    return s_axk_cur_inited;
+}
+
+/**
+ * @brief 请求执行一次零漂校准（只置位）
+ *
+ * @return void
+ * @note 与 cal_take 共用临界区，避免“取走并清零”之间丢请求。
+ */
+void axk_power_current_cal_request(void)
+{
+    taskENTER_CRITICAL();
+    s_axk_cal_req = 1U;
+    taskEXIT_CRITICAL();
+}
+
+/**
+ * @brief 原子地取走校准请求
+ *
+ * @return uint8_t 1=有待执行请求，0=无
+ */
+uint8_t axk_power_current_cal_take(void)
+{
+    uint8_t req;
+
+    taskENTER_CRITICAL();
+    req = s_axk_cal_req;
+    s_axk_cal_req = 0U;
+    taskEXIT_CRITICAL();
+
+    return req;
 }

@@ -1,9 +1,10 @@
 /**
  * @file    axk_power_ddcp.h
- * @brief   把 Power 板的能力接进 DDCP（MCP server / 插件端）
+ * @brief   把 Power 板能力接进 DDCP（MCP server/插件端）：状态映射、事件与健康位
  * @author  Ai-Thinker AiPi
- * @date    2026-12-11
- * @note    协议实现来自子模块 third_party/ddcp（axk_ddcp_plugin），本文件只做能力映射与接线
+ * @date    2026-12-14
+ * @note    协议实现来自 third_party/ddcp v1.5.2（axk_ddcp_plugin），本文件只做能力映射。
+ *          plugin_id=1；8 条能力：1.1~1.6 六路开关，1.7 复用读，1.8 掩码写。
  */
 
 #ifndef AXK_POWER_DDCP_H
@@ -11,85 +12,95 @@
 
 #include "axk_board.h"
 
-#define AXK_DDCP_PLUGIN_ID      1U      /**< 本插件编号（工具名 p.c 的 p） */
-#define AXK_DDCP_SERVER_NAME    "aipi-power"
-#define AXK_DDCP_SERVER_VER     "0.1.0"
+#define AXK_DDCP_PLUGIN_ID            1U      /**< 本插件编号 */
+#define AXK_DDCP_SERVER_NAME          "aipi-power"
+#define AXK_DDCP_SERVER_VER           "0.2.0"
+/** @brief 是否在 USART1 日志打印最近一收一发（0=正式固件不带 4×97 B trace 缓存） */
+#ifndef AXK_DEBUG_TRACE
+#define AXK_DEBUG_TRACE              0U
+#endif
 
-/** @brief 有设备接入的判定门限（mA）：超过即上报；低于 OFF 值才认为拔出（滞回防抖） */
-#define AXK_PLUG_ON_MA          7
-#define AXK_PLUG_OFF_MA         5
-/** @brief 拔出判定：连续多少次采样低于 OFF 门限才算拔出（250 ms × 8 = 2 s，防抖） */
-#define AXK_PLUG_QUIET          8U
+/** @brief 1.7 read 的合法入参范围与扩展只读索引（不增加工具条数） */
+#define AXK_POWER_READ_CUR_BASE       0       /**< 0~5 = CH1~CH6 电流 mA */
+#define AXK_POWER_READ_FAULT          6       /**< U13 FLG，0 正常/VBUS 不在位，1 故障 */
+#define AXK_POWER_READ_EXP            7       /**< 外部 ADC 还原输入电压 mV */
+#define AXK_POWER_READ_PLUGGED        8       /**< 六路负载在位位图 bit0~5 */
+#define AXK_POWER_READ_MASK           9       /**< 软件命令态掩码 bit0~5（只读） */
+#define AXK_POWER_READ_OVERRANGE      10      /**< ADC 满轨位图 bit0~5 电流、bit6 外部 ADC */
+#define AXK_POWER_READ_HEALTH         11      /**< 健康位图，见下；0~3 为最重要的状态 */
+#define AXK_POWER_READ_MAX            11      /**< 可接受的最高只读索引 */
+
+#define AXK_POWER_HEALTH_CLOCK_HSI      0x0001U /**< bit0: 1=HSE 不可用已回落 HSI */
+#define AXK_POWER_HEALTH_USB_PRESENT    0x0002U /**< bit1: 1=PB5 检出 VBUS 在位 */
+#define AXK_POWER_HEALTH_CAL_OK         0x0004U /**< bit2: 1=零漂校准有效 */
+#define AXK_POWER_HEALTH_TELEMETRY_OK   0x0008U /**< bit3: 1=遥测快照新鲜有效 */
+#define AXK_POWER_HEALTH_ADC_OK         0x0010U /**< bit4: 1=ADC 已初始化 */
+#define AXK_POWER_HEALTH_U13_FAULT      0x0020U /**< bit5: 1=VBUS 在位且 U13 FLG 故障 */
+
+/** @brief 有负载接入的判定（mA）：超过即上报；低于 OFF 值才认为断开（滞回防抖） */
+#define AXK_PLUG_ON_MA                7
+#define AXK_PLUG_OFF_MA               5
+/** @brief 拔出判定：连续多少次采样低于 OFF 门限才算拔出（250 ms × 8 = 2 s） */
+#define AXK_PLUG_QUIET                8U
 
 /**
  * @brief 初始化 DDCP 插件并接管插件总线
  *
- * @return int32_t 操作状态
- *              - AXK_OK: 初始化成功
- *              - AXK_ERROR: 能力表或回调非法
- *              - AXK_ERR_STATE: 总线未初始化
- * @note  必须在 axk_ddcp_line_init() 与各驱动初始化之后调用；
- *        注册的整行处理器会把以 '{' 开头的行交给 DDCP，其余交给台架命令台
+ * @return int32_t AXK_OK / AXK_ERROR / AXK_ERR_STATE
+ * @note  必须在 axk_ddcp_line_init 与各驱动初始化后调用。
  */
 int32_t axk_power_ddcp_init(void);
 
 /**
  * @brief 上报一条事件（通道状态变化等）
  *
- * @param[in]  cap_id   能力编号
- * @param[in]  value    事件值
- * @return     int32_t  AXK_OK / AXK_ERROR
- * @note  频率需 ≤10 Hz，只在状态变化时发
+ * @param[in] cap_id 能力编号
+ * @param[in] value  事件值
+ * @return int32_t AXK_OK / AXK_ERROR
  */
 int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
 
 /**
- * @brief 检测插拔边沿并挂起事件（状态任务每次采样后调用）
+ * @brief 检测负载在位边沿并挂起事件（状态任务每次成功采样后调用）
  *
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
- * @note 只做判定与挂起，不直接写总线（插件实例由总线任务独占）
+ * @note 门限带滞回：>7 mA 挂“在位”，<5 mA 连续 8 次（约2 s）挂“拔出”，5~7 mA 保持。
+ *       “在位”是用电流推断的负载存在，不是物理插入检测；关断通道会使电流归零。
+ *       入队不再受 initialized 门控：握手前发生的边沿会保留，握手后由 service 补发。
  */
 void axk_power_ddcp_poll_plugs(const int32_t *ma);
 
 /**
- * @brief 把挂起的事件发出去（总线任务每轮轮询调用，一次一条）
+ * @brief 把挂起的事件发出去（总线任务每轮调用，一条一次，异步入 TX 队列）
  *
  * @return void
- * @note 事件格式：{"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":1|0}}
+ * @note 发送成功才清对应 bit；当前总线任务优先级高于状态任务且入队不再阻塞发送时间，
+ *       无发送期间新边的覆写窗口。只有 plugin.initialized!=0 才真正发送。
  */
 void axk_power_ddcp_service(void);
 
 /**
- * @brief 读取六路插拔位图
+ * @brief 读取六路负载在位位图
  *
- * @return uint8_t bit0..bit5 = CH1..CH6，1 = 有设备接入
+ * @return uint8_t bit0..5=CH1..CH6 1=负载在位
  */
 uint8_t axk_power_ddcp_plugged(void);
 
 /**
- * @brief 读取 DDCP 统计（联调时看总线是否真有报文进来）
+ * @brief 读取 DDCP 统计
  *
- * @param[out] *req     已处理请求数，可空
- * @param[out] *err     应答失败/坏行数，可空
- * @param[out] *ready   是否已收到 notifications/initialized，可空
- * @return     void
- */
-/**
- * @brief 读取 DDCP 统计（联调时看总线是否真有报文进来）
- *
- * @param[out] *req     已处理请求数，可空
- * @param[out] *err     应答失败/坏行数，可空
- * @param[out] *ready   是否已收到 notifications/initialized，可空
- * @return     void
+ * @param[out] *req   可空；已处理请求数
+ * @param[out] *err   可空；坏行/应答失败数
+ * @param[out] *ready 可空；已收到 notifications/initialized
+ * @return void
  */
 void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready);
 
 /**
- * @brief 把最近一条收/发报文打到日志（由状态任务调用，避免与总线任务抢 printf）
+ * @brief 把最近一收一发打到日志（仅 AXK_DEBUG_TRACE!=0 时编译，由状态任务独占 printf）
  *
  * @return void
- * @note  只在有新收发时输出，联调期用来确认主机到底发了什么、我们回了什么
  */
 void axk_power_ddcp_dump_trace(void);
 

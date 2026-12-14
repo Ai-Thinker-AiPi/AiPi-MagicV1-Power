@@ -1,11 +1,11 @@
 /**
  * @file    axk_power_adc.h
- * @brief   ADC 硬件驱动：7 路模拟量单次/平均转换与电压折算（不含业务换算）
+ * @brief   ADC 硬件驱动：最大采样时间、硬件校准补偿、过采样累加与 mV 折算
  * @author  Ai-Thinker AiPi
- * @date    2026-12-11
- * @note    本层只负责"把引脚上的电压变成数字"；电流换算、零漂校准在
- *          axk_power_current.c，开关控制在 axk_power_ch.c
- *          日志口 USART1（PA9）只发不收；PA10 作 CH4 使能，不用作 USART1_RX
+ * @date    2026-12-14
+ * @note    精度设置：PCLK2=60 MHz，ADC=PCLK2/8=7.5 MHz；采样时间 239.5 周期（最长档），
+ *          单次转换约 (239.5+12.5)/7.5 MHz=33.6 µs；使用 WCH 的 Get_CalibrationValue 偏移补偿，
+ *          校准后打开 ADC 内部缓冲。每路默认 256 次硬件过采样，再由 axk_power_math 换算。
  */
 
 #ifndef AXK_POWER_ADC_H
@@ -13,24 +13,27 @@
 
 #include "axk_board.h"
 
-#define AXK_ADC_AVG_MAX     16U     /**< 单次平均的最大采样次数 */
+#define AXK_ADC_AVG_MAX             1024U   /**< 单次累加的最大转换次数 */
+#define AXK_ADC_OVERSAMPLE_CNT      256U    /**< 常规读取的过采样次数（仅当次批量，不缓存样本） */
 
 /**
- * @brief 初始化 ADC1 与模拟输入引脚，并完成自校准
+ * @brief 初始化 ADC1、模拟引脚、PB0 门控并完成硬件校准
  *
  * @return int32_t 操作状态
  *              - AXK_OK: 初始化成功
  *              - AXK_ERR_TIMEOUT: 自校准超时
- * @note  ADC 时钟取 PCLK2/8（120 MHz 主频下为 7.5 MHz），单次软件触发、非扫描模式；
- *        外部 ADC 门控（PB0）初始化为关断
+ * @note  ADC 时钟 7.5 MHz、采样时间 239.5 周期；先关闭内部缓冲校准，再用
+ *        Get_CalibrationValue 取得芯片偏移补偿，最后按 WCH 官方流程打开内部缓冲。
+ *        外部 ADC 门控（PB0）初始化为关断。
  */
 int32_t axk_power_adc_init(void);
 
 /**
- * @brief 单次转换一路模拟量
+ * @brief 单次转换一路模拟量（已加芯片偏移补偿并钳位）
  *
- * @param[in]  idx      模拟量下标：0~5 = CH1~CH6 电流，6 = 外部 ADC
- * @param[out] *raw     12 位原始值，不可为空
+ * @param[in]  idx      模拟量下标：0~5=CH1~CH6 电流，6=外部 ADC
+ * @param[out] *raw     12 位校准后转换码，不可为空
+ * @param[out] *saturated 可空；读数为正满轨时置 1
  * @return     int32_t  操作状态
  *              - AXK_OK: 转换完成
  *              - AXK_ERR_PARAM: 指针为空
@@ -38,23 +41,38 @@ int32_t axk_power_adc_init(void);
  *              - AXK_ERR_STATE: 未初始化
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
  */
-int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw);
+int32_t axk_power_adc_convert(uint8_t idx, uint16_t *raw, uint8_t *saturated);
 
 /**
- * @brief 平均转换一路模拟量
+ * @brief 连续多次转换一路并返回校准后码值的整数累加和
  *
- * @param[in]  idx      模拟量下标：0~5 = CH1~CH6 电流，6 = 外部 ADC
- * @param[in]  cnt      采样次数，1~AXK_ADC_AVG_MAX
- * @param[out] *raw     平均后的 12 位原始值，不可为空
- * @return     int32_t  操作状态
- *              - AXK_OK: 转换完成
+ * @param[in]  idx       模拟量下标 0~6
+ * @param[in]  cnt       转换次数，1~AXK_ADC_AVG_MAX
+ * @param[out] *sum      非饱和样本的 12 位校准后转换码累加和，不可为空
+ * @param[out] *saturated 可空；发生过正满轨样本时置 1
+ * @return     int32_t   操作状态
+ *              - AXK_OK: 成功
  *              - AXK_ERR_PARAM: 指针为空
  *              - AXK_ERR_RANGE: 下标或次数越界
  *              - AXK_ERR_STATE: 未初始化
  *              - AXK_ERR_TIMEOUT: 等待 EOC 超时
- * @note  算术平均，不做中值滤波；调用方按需要决定次数
+ * @note       首次转换仅用于切换通道后的丢弃样本，不计入 sum；保留完整累加和供 Q16 换算。
  */
-int32_t axk_power_adc_read_avg(uint8_t idx, uint8_t cnt, uint16_t *raw);
+int32_t axk_power_adc_read_sum(uint8_t idx, uint16_t cnt, uint32_t *sum, uint8_t *saturated);
+
+/**
+ * @brief 查询 ADC 是否初始化完成
+ *
+ * @return uint8_t 1=已初始化，0=未初始化
+ */
+uint8_t axk_power_adc_is_ready(void);
+
+/**
+ * @brief 读取芯片 ADC 硬件校准补偿值
+ *
+ * @return int16_t 写入每次转换码的偏移（由 WCH Get_CalibrationValue 计算）
+ */
+int16_t axk_power_adc_get_calibration(void);
 
 /**
  * @brief 控制外部 ADC 门控（PB0）
@@ -66,13 +84,5 @@ int32_t axk_power_adc_read_avg(uint8_t idx, uint8_t cnt, uint16_t *raw);
  *              - AXK_ERR_PARAM: on 不是 0/1
  */
 int32_t axk_power_adc_exp_gate(uint8_t on);
-
-/**
- * @brief 原始值折算为毫伏
- *
- * @param[in]  raw      12 位原始值
- * @return     uint16_t 电压（mV）
- */
-uint16_t axk_power_adc_to_mv(uint16_t raw);
 
 #endif /* AXK_POWER_ADC_H */

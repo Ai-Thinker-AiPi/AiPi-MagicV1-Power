@@ -12,7 +12,11 @@
 
 #include "axk_board.h"
 
-#define AXK_CONSOLE_ENABLE      1U      /**< 1: 启用台架命令台；DDCP 接入后置 0 */
+/** @brief 1=启用台架 ASCII 命令台；正式固件默认 0。仅台架构建可 -DAXK_CONSOLE_ENABLE=1，
+ *         与 DDCP 共用 USART2 时会输出非 JSON 应答并允许 ch/mask 改电源状态。 */
+#ifndef AXK_CONSOLE_ENABLE
+#define AXK_CONSOLE_ENABLE      0U
+#endif
 #define AXK_CONSOLE_CMD_MAX     48U     /**< 单条命令最大长度（超出直接报错） */
 
 /**

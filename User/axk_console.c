@@ -112,7 +112,7 @@ static void axk_console_stat(void)
     int32_t flg = axk_power_ch_get_fault();
 
     (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK stat mask=0x%02X flg=%d drop=%u",
-                   (unsigned)axk_power_ch_get_mask(), (int)flg,
+                   (unsigned)axk_power_ch_get_commanded_mask(), (int)flg,
                    (unsigned)axk_ddcp_line_drop_count());
     (void)axk_ddcp_line_write_line(s_axk_out);
 }
@@ -139,9 +139,16 @@ static void axk_console_set_ch(const char *ch_text, const char *state_text)
         return;
     }
 
-    (void)axk_power_ch_set((uint8_t)(ch - 1U), (uint8_t)state);
+    {
+        int32_t rc = axk_power_ch_set((uint8_t)(ch - 1U), (uint8_t)state);
+        if (rc != AXK_OK) {
+            (void)snprintf(s_axk_out, sizeof(s_axk_out), "ERR ch set rc=%d", (int)rc);
+            (void)axk_ddcp_line_write_line(s_axk_out);
+            return;
+        }
+    }
     (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK ch%u=%u mask=0x%02X", (unsigned)ch, (unsigned)state,
-                   (unsigned)axk_power_ch_get_mask());
+                   (unsigned)axk_power_ch_get_commanded_mask());
     (void)axk_ddcp_line_write_line(s_axk_out);
 }
 
@@ -164,8 +171,15 @@ static void axk_console_set_mask(const char *mask_text)
         return;
     }
 
-    (void)axk_power_ch_set_mask(mask);
-    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK mask=0x%02X", (unsigned)axk_power_ch_get_mask());
+    {
+        int32_t rc = axk_power_ch_set_mask(mask);
+        if (rc != AXK_OK) {
+            (void)snprintf(s_axk_out, sizeof(s_axk_out), "ERR mask set rc=%d", (int)rc);
+            (void)axk_ddcp_line_write_line(s_axk_out);
+            return;
+        }
+    }
+    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK mask=0x%02X", (unsigned)axk_power_ch_get_commanded_mask());
     (void)axk_ddcp_line_write_line(s_axk_out);
 }
 
@@ -177,22 +191,26 @@ static void axk_console_set_mask(const char *mask_text)
  */
 static void axk_console_read_current(void)
 {
-    /* 只读状态任务的快照：命令台与状态任务并发驱动 ADC1 会串道（评审 P2） */
+    /* 只读状态任务发布的原子快照；ADC1 单所有者，console 不直接采样 */
     axk_power_current_t cur;
+    uint32_t            age_ms = 0U;
+    int32_t             rc = axk_power_current_get_snapshot(&cur, &age_ms);
 
-    taskENTER_CRITICAL();
-    cur = g_axk_telemetry;          /* 54 B 整体拷贝，必须原子，避免半新半旧 */
-    taskEXIT_CRITICAL();
-
-    if (g_axk_telemetry_cnt == 0UL) {
+    if (rc == AXK_ERR_STATE) {
         (void)axk_ddcp_line_write_line("ERR current not ready");
         return;
     }
+    if (rc != AXK_OK) {
+        (void)axk_ddcp_line_write_line("ERR current stale");
+        return;
+    }
 
-    (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK adc mA=%d,%d,%d,%d,%d,%d exp=%umV in=%umV",
+    (void)snprintf(s_axk_out, sizeof(s_axk_out),
+                   "OK adc mA=%d,%d,%d,%d,%d,%d exp=%umV in=%umV ovf=0x%02X age=%ums",
                    (int)cur.ma[0], (int)cur.ma[1], (int)cur.ma[2],
                    (int)cur.ma[3], (int)cur.ma[4], (int)cur.ma[5],
-                   (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv);
+                   (unsigned)cur.exp_mv, (unsigned)cur.exp_input_mv,
+                   (unsigned)cur.overrange_mask, (unsigned)age_ms);
     (void)axk_ddcp_line_write_line(s_axk_out);
 }
 
@@ -203,7 +221,7 @@ static void axk_console_read_current(void)
  */
 static void axk_console_calibrate(void)
 {
-    if (axk_power_ch_get_mask() != 0UL) {
+    if (axk_power_ch_get_commanded_mask() != 0UL) {
         (void)axk_ddcp_line_write_line("ERR need mask=0");
         return;
     }

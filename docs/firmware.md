@@ -1,196 +1,141 @@
-# 固件驱动与台架调试
+# 固件说明（v0.2.0，2026-12-14）
 
-> 适用：AiPi-MagicV1 Power 板（CH32V203G6U6）｜ 2026-12-11
-> 日志口 USART1 / PA9 / 115200（**只输出，不接收**）；插件总线 USART2 / PA2-PA3 / 115200
+> 适用：AiPi-MagicV1 Power 板（CH32V203G6U6，32 KB Flash / 10 KB SRAM）
+> 日志口 USART1 / PA9 / 115200（只发不收）；插件总线 USART2 / PA2-PA3 / 115200 8N1
+> 本版修复了 2026-12-14 全面评审的软件问题；硬件待确认项见末尾。
 
 ## 1. 驱动分层
 
 ```
-应用（main / 后续 DDCP 协议层）
-        │
-        ├── axk_power_ch      电源开关控制：六路 EN、状态掩码、故障回读
-        ├── axk_power_current 电流读取：零漂校准、平均、mV→mA、外部 ADC 还原
-        │           │
-        │           └── axk_power_adc   ADC 硬件层：通道选择、单次/平均转换、mV 折算
-        │
-        └── axk_ddcp_line     插件总线分帧（协议语义留给 third_party/ddcp）
+应用（main / DDCP 映射 axk_power_ddcp / 可选台架 console）
+  ├── axk_power_ch       六路开关的命令态、校准互斥锁、VBUS 感知、U13 FLG
+  ├── axk_power_current  零漂校准、过采样求和→Q16平均、原子遥测快照
+  ├── axk_power_math     纯整数 V→I 换算与 tick 向上取整（宿主可单测）
+  ├── axk_power_adc      ADC1 硬件配置、WCH 硬件校准补偿、换道丢弃、累加
+  └── axk_ddcp_line      USART2 行分帧：RXNE 双缓冲 + TXE 中断环形队列
 ```
 
-- `axk_power_adc`：只关心"把引脚电压变成数字"，不认业务含义；
-- `axk_power_current`：把数字变成物理量（mA / mV），负责零漂与平均；
-- `axk_power_ch`：执行机构，只做开/关与状态，幂等。
+### 1.1 通道（`axk_power_ch`）
 
-## 2. 电源开关驱动（`axk_power_ch`）
+- EN 推挽输出先写 ODR=0 再配置输出（与 10 kΩ 下拉一致，默认全关）。
+- `get_commanded_mask()/get_commanded()` 是**软件下发的命令态缓存**，不是引脚回读、更不是输出真实得电/过流状态。
+- `axk_power_ch_set/set_mask` 与零漂校准锁在同一关中断临界区内判定；校准时写操作返回 `AXK_ERR_BUSY`，
+  DDCP 映射为 `-32003`。
+- PB5 配成高阻输入用于读 VBUS 分压（固件不驱动该脚）；`axk_power_ch_usb_present()` 返回其电平。
+- PB6 FLG：`get_fault()` 仅在 VBUS 在位时把低电平判为 U13 故障；VBUS 不在位返回 0（避免 R3 无上拉源时误报）。
+  该标志**只表示 U13**；六路 SY6280 无故障回读。
 
-| 接口 | 说明 |
-|---|---|
-| `axk_power_ch_init()` | 六路 EN 配推挽输出、先置低再切输出（防上电毛刺），FLG 配浮空输入 |
-| `axk_power_ch_set(idx, on)` | 单路设置，下标 0~5 = CH1~CH6，**幂等** |
-| `axk_power_ch_set_mask(mask)` | 批量设置，bit0~bit5 对应 CH1~CH6 |
-| `axk_power_ch_all_off()` | 全部关断（校准前调用） |
-| `axk_power_ch_get(idx)` / `get_mask()` | 读状态（读缓存，不读引脚） |
-| `axk_power_ch_get_fault()` | U13 AP22814 `FLG` 回读，低有效已反相：1 = 过流/过温 |
+### 1.2 电流测量链与精度设置（`axk_power_adc` / `axk_power_current` / `axk_power_math`）
 
-引脚：CH1 PB7、CH2 PB4、CH3 PB3、CH4 PA10、CH5 PA15、CH6 PA12（高有效，板上有 10 kΩ 下拉）。
-`PB5`（`BAT_VCC_EN`）由 VBUS 分压自使能，固件保持浮空、不驱动。
+所有通道共用如下硬件与电源参数（BOM/网表）：`Rshunt = 10 mΩ ±1%`（RE1206F1R010）、
+`INA180A3IDBVR` 增益 `G = 100 V/V`、INA180 的 V+ 接 **+5V**、ADC 参考 VDDA 标称 3300 mV。
 
-## 3. 电流读取驱动（`axk_power_current`）
+1. **ADC 配置取精度优先**：PCLK2=60 MHz → `RCC_PCLK2_Div8` → ADCCLK=7.5 MHz；采样时间用最长档
+   `ADC_SampleTime_239Cycles5`。12 位转换约 (239.5+12.5)/7.5 MHz≈33.6 µs，其中采样窗口31.9 µs，
+   对 1 kΩ + 外部网络的源阻抗留足采样电容建立时间。每路切换通道后的首个转换丢弃，消除上一路采样电容残留。
+2. **芯片硬件校准**：按 WCH 官方 ADC 例程：ADC 使能后先 `ADC_BufferCmd(DISABLE)`，复位校准、启动校准，
+   调 `Get_CalibrationValue(ADC1)` 得到芯片偏移补偿，再 `ADC_BufferCmd(ENABLE)` 打开内部缓冲。
+   之后每次转换的校准后码 = `clamp(raw + cal)`（raw=0 归0；达到满轨置饱和；官方示例的钳位口径）。
+3. **每路 256 次过采样**：`AXK_ADC_OVERSAMPLE_CNT=256`，只累计 32 位和，不在 RAM 缓存样本数组。
+   7 路总转换约 7×(1+256)×33.6 µs≈60.5 ms，另加外部 ADC 建立等待1 tick（5 ms）。
+4. **Q16 定点保留小数**：`mean_q16 = round(sum×65536/count)`，不先取整成 mV/ADC码。
+   `Vout_uV = round(code_q16 × VREF_mV × 1000 / (4096 × 65536))`
+   `I_uA = round(Vout_uV × 1000 / (Rshunt_mΩ × Gain))`
+   对 `R=10 mΩ、Gain=100`：`I_uA = Vout_uV`；再对负值归零、四舍五入为整数 mA 输出。
+   **例**：扣除零漂后的输出增加 1.000 V → `1.000 V/(0.010 Ω×100)=1.000 A`。
+5. **零漂校准**：启动时（调度前）和运行期 `cal` 请求时，要求六路全关并由 `axk_power_ch_lock_for_calibration()`
+   原子加锁；每路 256 次平均得 Q16 零电流码，写临时数组，全部成功才提交；中途超时/越限保持旧偏移并返回错误。
+   `AXK_CURRENT_CAL_MAX_MV=50 mV`（INA 输出）只作带载/异常粗筛，不用于换算。零点只在全关、共模约0 V下测。
+6. **饱和/不新鲜**：正满轨（校正码4095）置 `overrange_mask` bit0~5（外部ADC为bit6）；DDCP读饱和电流/外部ADC
+   返回 `-32005`，不把3.3 V钳位值当真实电流。遥测快照有 `age`；超过 `AXK_CURRENT_SNAPSHOT_STALE_MS=750 ms`
+   也返回 `-32005`。
+7. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制 56 B 结构、
+   递增 `g_axk_telemetry_cnt` 并记 tick；DDCP/console 只经 `axk_power_current_get_snapshot()` 读副本，
+   不会再读到 memcpy 半途的混合数据。
 
-| 接口 | 说明 |
-|---|---|
-| `axk_power_current_init()` | 校准零漂（要求六路全关）；`main` 里在 `ch_init` 之后、开通道之前调用 |
-| `axk_power_current_calibrate()` | 重新校准；有通道导通时返回 `AXK_ERR_STATE` |
-| `axk_power_current_read_all(&cur)` | 一次读全 6 路电流 + 外部 ADC（约 4 ms） |
-| `axk_power_current_read_ch(ch, &ma)` | 单路电流 |
-| `axk_power_current_get_offset(ch, &mv)` | 读该路零漂 |
+**INA180A3 手册（ZHCSG97H，2022-07）用于误差预算的边界值**：A3 增益100；增益误差 ±0.1% typ / ±1% max
+（指定 Vout 0.5 V~Vs−0.5 V、−40~125°C）；失调 RTI ±25/±150 µV 与 ±100/±500 µV 两档（对应手册条件），
+温漂 0.2 typ/1 µV/°C max；CMRR 84 dB min；PSRR ±8 typ/±40 µV/V max；非线性 ±0.01%；输出摆幅 VSP
+最多到 VS−0.03 V、VSN 最多到 GND+5 mV；最大无持续振荡容性负载 **1 nF**。V+=5V 时输出可到~4.97 V，
+但 MCU ADC 上限3.3 V，所以固件靠饱和标志拦截，硬件不能拿满幅做比较。
 
-换算与精度：
+**精度限制（必须实测，不要误称±1%）**：上述算法消除了整数mV截断/均分舍入、硬件ADC偏移并提升噪声平均；
+但分流电阻±1%、INA增益±1%、LDO/VDDA标称3300 mV的绝对误差+温漂、INA共模引起的零点偏移（校准在关断/0V共模，
+带载约+5V共模）、ADC INL/DNL等仍然存在。无外部基准时绝对精度靠标定：可编译覆盖 `AXK_BOARD_ADC_VREF_MV`、
+`AXK_BOARD_SHUNT_MOHM`、`AXK_BOARD_INA_GAIN`；逐板增益两点校准/长期保存尚未实现（无EEPROM/未动Flash校准区）。
+按数据手册算例，未标定时电流误差主要由读数误差+增益误差+零点决定；低电流端固定误差占比更大。
 
-- 分流 10 mΩ × INA180A3 增益 100 = **1 V/A** → `1 mV 采样电压 = 1 mA 负载电流`；
-- 零漂在通道全关时用 8 次算术平均逐路测出（典型几 mV），读取时扣除，负数归零；
-- 常规读取每路 4 次算术平均（4 × ~21 µs ≈ 84 µs/路）；
-- 外部 ADC：R40/R41 1:1 分压，采样后 ×2 还原，结果饱和到 65535 mV。
+### 1.3 负载“在位”事件
 
-## 4. 任务与周期
+`poll_plugs()` 用的是电流推断：`I>7 mA` 立即置位，`5~7 mA` 保持滞回态，`I<5 mA` 连续8次（250 ms×8≈2 s）清位。
+它是**“负载电流超过阈值”事件，不是物理插拔检测**：关断通道→电流0→2 s 后也会上报拔出；<7 mA 轻载/无源设备
+不触发；浪涌可能触发，单次采样阈值无额外滤波。主控应结合命令态/时刻判断。事件 bit 状态任务写、总线任务在
+更高优先级读/发送；握手前发生的边沿也入队并在握手后补发，成功入队才清 bit。
 
-| 任务 | 优先级 | 栈（字） | 周期 | 行为 |
-|---|---|---|---|---|
-| `pwr_bus` | 4 | 512 | 2 ms | 轮询分帧层，交付整行给已注册处理器 |
-| `pwr_status` | 3 | 320 | **250 ms** | `axk_power_current_read_all()` 后打印状态行、更新遥测快照、喂狗、打 DDCP 收发轨迹 |
-| idle | — | 256 | — | FreeRTOS 内核任务（`configUSE_TIMERS=0`，无 timer 任务） |
+## 2. 任务、内存、调度
 
-堆 5 KB；关掉 timer 任务是为了给 `pwr_status` 的 `printf` 留栈空间——早期 256 字栈 + timer 任务
-曾把固件跑挂（见 §8 ⑥）。
+| 任务 | 优先级 | 栈（字） | 周期/行为 |
+|---|---:|---:|---|
+| `pwr_bus` | 4 | 512 | 5 ms 轮询分帧 + 服务事件；处理整行/组包/入TX队列，不让出等UART |
+| `pwr_status` | 3 | 320 | `vTaskDelayUntil` 250 ms 起点周期；只此任务用 ADC1/校准/发布/print/tick水位 |
+| idle | 0 | 128 | `AXK_LOW_POWER=1` 时空闲执行 WFI，SysTick/USART RXNE/TXE 可唤醒 |
 
-## 5. 时钟口径（很重要）
+- tick **200 Hz**；heap **4608 B**（heap_4，三任务栈+TCB静态核算剩约360 B，需上板读 `xFreeBytesRemaining` 验证）；
+  `.stack` 链接脚本固定 **1536 B**（与 ISR 共用）。FreeRTOS IDLE_HOOK=1、TIMERS=0。
+- **RAM 当前构建**：`.data 156 + .bss 7992 + .stack 1536 = 9684 /10240 = 94.6%`（余556 B）。
+  **Flash `.bin 29960 /32768=91.4%`**（余2812 B）。默认关闭 console/trace；打开台架选项会各增占（见 build.md）。
+- 看门狗 IWDG：LSI 标称40 kHz /64 × reload1250 →标称2 s；两任务存活位在临界区更新，均到齐才由状态任务喂；
+  连续8次采样失败不再喂狗。LSI/温度容差实际超时需实测，当前日志 printf 路径<数百ms，仍应留余量。
+- 启动：时钟(HSE失败安全回落HSI) →日志 →早期使能IWDG(防WCH校准/启动路径卡死) →通道全关 →ADC硬件校准→零漂校准（带锁）→分帧/DDCP→任务→调度。
+  ch/adc/current/DDCP任一步失败：打印原因并 `NVIC_SystemReset()`，不进入半初始化控制态。
+- `[STK]` 的 status/bus 是**字**，heap/min 是**字节**；按最坏路径上板记录水位，不宜凭静态帧直接缩栈。
 
-| 项 | 实测 | 依据 |
-|---|---|---|
-| SYSCLK | **120 MHz**（HSE 8 MHz × PLL 15） | 启动横幅 `SYSCLK : 120000000 Hz (HSE 8MHz x15)` |
-| 分频 | AHB 120 / **APB2 60** / APB1 60 | APB2 取 /2 是为让 ADC = 60/8 = **7.5 MHz**（器件上限 14 MHz） |
-| 时钟源 | 外置晶振优先，失败回落 HSI（同为 120 MHz） | `axk_clock_init()`：拉 `HSEON` → 最长等 200 ms（起振即退）→ 成功用 HSE、否则 HSI |
-| 厂商配置 | **停用**：`system_ch32v20x.c` 里所有 `SYSCLK_*` 已注释 | 厂商 HSE 分支实测不生效（见下） |
+## 3. DDCP 与总线
 
-> **为什么绕开厂商代码**：模板的 `SetSysClockTo120_HSE()` 在本板实测不生效（运行时 `HSEON=0`），
-> 把 `HSE_STARTUP_TIMEOUT` 从 `0x1000` 加到 `0xFFFF` 也没用；现在的 `axk_clock_init()` 自己做
-> 「使能 → 等起振 → 配 PLL → 切时钟」，并在启动横幅里打印实际时钟源，是否用上晶振一眼可见。
->
-> **144 MHz 试过但不可用**：按 HSE×18（PLLMUL=0xF）配置时，实测 tick 只有 0.85×、USART 波特率偏高 16.7%、日志全乱 ——
-> 说明该片 PLL 在 ×18 时实际输出仍是 ~120 MHz（或 HSE 非 8 MHz），而软件按 144 算分频必然错。
-> 现在统一按 ×15 = 120 MHz 配置，`SystemCoreClock`、BRR、tick 三者自洽，实测 **1.00 Hz / 115200 干净**。
->
-> ⚠️ **调试副作用**：SWD 连接（gdb attach）会扰动时钟——表现为 `CFGR` 回到 `0x0034040A`、
-> 日志突然变乱码、tick 变 ~420 Hz。判断时钟请以**复位后的启动横幅**为准；调试完复位一次即可恢复。
+- USART2 RX：RXNE 中断逐字节组行、双缓冲交换；`AXK_POWER_DDCP_IDLE_MS=20 ms` 半行超时后丢到下一个换行。
+- USART2 TX：**768 B 环形队列 + TXE 中断**，`axk_ddcp_line_write_frame()` 对正文+换行一次性预留入队；
+  回调不再阻塞等 TC。`tools/list` 应答379 B入队后立即返回继续收下一帧；队列满返回 `AXK_ERR_BUSY`（丢该应答，
+  插件计 errors，host 超时重试）；不拆半帧/不挤掉换行。严格一问一答最稳；洪泛流水线超过队列仍会丢响应。
+- 正式构建 `AXK_CONSOLE_ENABLE=0`，非 `{` 行静默丢弃；台架构建 `-DAXK_POWER_BENCH_CONSOLE=ON` 才启用 ASCII
+  `help/stat/ch/mask/adc/cal` 并会回 ASCII（**不可用于正式交付**）。`-DAXK_POWER_DEBUG_TRACE=ON` 只在USART1
+  打最近一收一发（80B截断）；默认不编译这些RAM缓存。
+- 8 条能力、只读索引 6~11、健康位、事件、错误码和报文大小见 **[ddcp-integration.md](ddcp-integration.md)**。
 
-> ⚠️ 踩过的坑：模板默认 `SYSCLK_FREQ_96MHz_HSE`，HSE 起不来时该档**静默跳过**时钟配置，
-> 芯片实际跑 120 MHz，而 `SystemCoreClock` 仍写 96 MHz → USART 实际 144 kbaud
-> （上位机按 115200 收全是乱码）、tick 变 629 Hz。
-> **日志乱码先查「SystemCoreClock 与实际时钟是否一致」，再看波特率**。
+## 4. 日志与台架命令
 
-## 6. 台架命令（USART2，115200，一行一条）
+USART1 每循环约250 ms 一行（`vTaskDelayUntil` 固定起点；采样约65ms + 打印后睡余下时间）：
+`[PWR] m=命令态掩码 f=U13故障 I=CH1..6 mA e=外部ADC/还原 mV o=ADC满轨位图 d=DDCP请求/错误/握手 r=收字节 [x=丢弃]`
+- `o` 非0表示对应位 ADC 正满轨：读电流/外部ADC经DDCP返回 -32005；日志中的 I 值仅供参考，不是真实电流。
+- 初始 banner 带 `ADC: 7.5MHz,239.5cycles,oversample=256,hwcal=..`、零漂mV、时钟源（HSI 回落会标 FALLBACK）。
+- 可选台架 console（默认关闭）命令与响应：`stat` 打印 `mask`(命令态)+`flg`(被VBUS门控)+drop；
+  `adc` 打印快照 `mA/exp/input/ovf/age`；`cal` 只挂请求并回 `OK cal pending`，状态任务实际执行后打
+  `[CAL] zero OK` 或 `[CAL] failed rc=.. (old offsets kept)`；`ch/mask` 在校准锁期间回 `ERR busy` 并可在DDCP返回-32003。
 
-| 命令 | 说明 | 应答 |
-|---|---|---|
-| `help` | 命令清单 | `OK help: stat \| ch \| mask \| adc \| cal` |
-| `stat` | 通道掩码 + 故障 + 丢行计数 | `OK stat mask=0xNN flg=0 drop=0` |
-| `ch <1-6> <0\|1>` | 设置单路通道 | `OK ch1=1 mask=0x01` |
-| `mask <0-63>` | 批量设置（bit0=CH1） | `OK mask=0x03` |
-| `adc` | 读六路电流 + 外部 ADC | `OK adc mA=120,0,0,0,0,0 exp=3mV in=6mV` |
-| `cal` | 重新校准零漂（需 `mask 0`） | `OK cal 4 3 5 4 3 4`（六路 mV） |
+## 5. 测试与验证
 
-示例：
-
+```bash
+bash tools/host_tests/run.sh       # 19项 V→I/过采样/tick 断言，gcc -Werror
+bash tools/ddcp_selftest/run.sh    # 18项 DDCP 应答/错误码断言(主机侧 v1.5.2)
 ```
-mask 0
-OK mask=0x00
-cal
-OK cal 4 3 5 4 3 4
-ch 1 1
-OK ch1=1 mask=0x01
-adc
-OK adc mA=118,0,0,0,0,0 exp=3mV in=6mV
-```
+它们验证算法/协议；不替代上板实测。
 
-> ⚠️ 命令台输出是 **ASCII**，与 DDCP「插件总线只许出现 JSON」的强制约束冲突。
-> 仅台架用：协议层接入时把 `AXK_CONSOLE_ENABLE` 置 0（`User/axk_console.h`）。
+**必须上板实测的精度/稳定性项**：
+1. ADC 外部输入 0→满量程阶跃（验证 PB0 开后真等1 tick=5ms 与换道首样丢弃有效）；各电流通道0.2/0.5/1.0/1.5 A
+   四点与0负载，测每路误差/噪声σ/零漂及温漂；同时测实际VREF（VDD3.3）与Rshunt值供覆盖常量。
+2. 短路/过载与饱和：各通道带载限流（SY6280 RSET3.9k）是否约1.744A、ADC在约3.3V饱和是否返回 -32005、
+   撤载恢复；U13 FLG在USB-only/电池-only/切换的PB5/PB6实读是否与固件门控一致（纯电池不能误报故障）。
+3. PB5/PB6 5V 耐压/钳位电流与 VDDA 灌入：查原厂脚表按FT规范实测，硬件未确认前不能声称安全。
+4. INA180输出端 100 nF（C48等）直挂：按数据手册最大1 nF；示波器看各通道是否振荡/振铃，必要时改板(RC移到R1k之后
+   或降容)才能达到标称精度。
+5. 1h+(建议24h)连续混合DDCP、入站背靠背/最大512 B、队列满重试、断线半行、两任务阻塞/饿狗复位、
+   冷启动HSE不可用降级HSI、-40/25/85°C(产品温区)UART误码、掉电/棕色复位、WFI功耗A/B与LSI看门狗超时边界。
+   记录 `[STK]` 最坏水位与 `xPortGetFreeHeapSize/xMinimumEverFreeHeapSize`。
+6. 负载在位事件的阈值/滞回由真实负载噪声标定（7/5 mA仅2 mA带，单次触发无滤波）；文档/主机按“负载吸收电流在位”解释。
 
-## 6. 日志口输出（USART1，250 ms 一次 ≈ 4 Hz；联调期用，单行约 130 B ≈ 5% 带宽）
+## 6. 已知限制
 
-```
-=== AiPi-MagicV1 Power ===
-SYSCLK : 120000000 Hz
-CHIPID : 20320518
-Kernel : FreeRTOS V10.4.6
-Bus    : USART2 115200 (DDCP framing), Log: USART1 115200 (TX only)
-Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (1=pull-in)
-Offset : CH1=6mV CH2=6mV CH3=6mV CH4=6mV CH5=7mV CH6=6mV
-[PWR] m=00 f=0 I=0,0,0,0,0,0 e=7/14 d=0/0/0 r=0        ← 约 47 B
-      m=mask  f=flg  I=CH1..6 mA  e=exp/input mV  d=ddcp req/err/init  r=rx bytes
-      （横幅里有一行 `Log : …` 图例；丢弃计数非 0 时行尾追加 ` x=<行数>`）
-```
-
-实测 1.00 Hz（10 s 正好 10 行），可作为「时钟/波特率是否对准」的验收判据。
-
-## 7. DDCP 接缝（纯待办，暂不排期）
-
-> **2026-12-11 同步**：`third_party/ddcp` 已更新到 v1.4.0（多插件共总线；错误码区间 -32001..-32099）。
-> 可直接复用的接口：`axk_ddcp_plugin_init/feed/send_event`（零分配、不依赖 RTOS），
-> 能力表 `{plugin_id, cap_id, alias(≤23B), exec(in,out)}` 上限 16 条。
-> 移植只需两个回调：喂字节（我们的 USART2 接收）+ 发送整行（`axk_ddcp_line_write`）。
-> RAM 口径：插件 framer 占 513 B（`AXK_DDCP_LINE_MAX`），若接管分帧可省掉本工程 2×513 B 双缓冲。
->
-> **2026-12-11 接入**：`User/axk_power_ddcp.c` 已把 8 条能力挂进 `axk_ddcp_plugin`，
-> 总线分发规则：**以 `{` 开头的行走 DDCP，其余走台架命令台**（过渡期并存，量产前关命令台）。
->
-> | cap | alias | 入参 | 出参 |
-> |---|---|---|---|
-> | 1.1–1.6 | ch1…ch6 | 1=开 / 0=关 | 当前掩码 |
-> | 1.7 | read | 0–5 电流 / 6 故障 / 7 外部 ADC | 对应读数 |
-> | 1.8 | mask | 0–63 | 当前掩码 |
-> | read 索引 8 | — | 六路插拔位图（bit0..5 = CH1..CH6） |
->
-> 注：协议层 `AXK_DDCP_TOOLS_MAX = 8`，`tools/list` 超 8 条会被静默截断，故读出量用 `read` 复用索引。（台架命令台挂在上面），协议语义等 `third_party/ddcp` 子模块有内容后再接。
-
-分帧层按 DDCP 物理层实现，协议语义留给 `third_party/ddcp` 子模块：
-
-```c
-axk_ddcp_line_set_handler(协议层入口);   /* 并把 AXK_CONSOLE_ENABLE 置 0 */
-```
-
-本板是 **MCP server（插件端）**，需实现 `initialize` / `notifications/initialized` /
-`tools/list` / `tools/call` / `ping`；工具名 `"<plugin_id>.<cap_id>"`、`description` ≤ 23 字节、
-不发 `inputSchema`、紧凑 result、100 ms 内应答、超时会重发一次 → 动作必须幂等（`axk_power_ch_set`
-与 `axk_power_current_*` 都是只读或幂等）。
-
-## 8. 已知限制
-
-| # | 项 | 说明 |
-|---|---|---|
-| ① | 调试口单向 | `PA10` 是 CH4 使能，同时是 USART1_RX；日志口只发不收，台架命令走 USART2 |
-| ② | 采样无滤波 | 4 次算术平均，无中值/滑动窗口；电流阶跃时单次读数会有跳变 |
-| ③ | 无过流保护动作 | `FLG` 只上报，六路由 SY6280 自身限流（≈2 A）与过温保护承担短路保护；固件侧超流关断待定（1 s 采样也来不及） |
-| ④ | 零漂随温度漂移 | 上电校准一次；温漂大时应定期 `cal`（需停负载） |
-| ⑤ | SWD 已可烧录 | 板上焊盘引出，WCH-LinkE + OpenOCD 可用（[build.md §5](build.md)）；原理图网表仍只有网络标号，无排针符号 |
-| ⑥ | `PB5` 未驱动 | 由 VBUS 分压自使能，软件关断需改推挽输出并注意 4.5 V 电平域 |
-| ⑦ | 时钟：HSE 优先（120 MHz），失败回落 HSI | 晶振硬件正常，但厂商启动代码的 HSE 等待太短，冷启动判超时后静默跳过，芯片停在 ROM 默认的 HSI 120 MHz；精度依赖内部 RC（±1%），115200 通信与 1 Hz 节拍实测正常。要做「晶振优先 + 失败回落」需自己写时钟初始化 |
-| ⑧ | 内存余量小 | RAM 已用 93%，堆 5 KB、状态任务 384 字；再加任务/缓冲需先减堆或降缓冲 |
-
-## 9. 待办
-
-1. （纯待办，不排期）接入 DDCP 协议层，按通道/电流/外部 ADC 定义工具表与 `plugin_id.cap_id`；
-2. 若需要过流保护：改成 10~50 ms 周期采样 + 阈值去抖，触发后关通道并上报事件（≤10 Hz）；
-3. 采样与 `FLG` 做滑动平均/去抖；
-4. 台架命令台在正式交付前关闭（`AXK_CONSOLE_ENABLE=0`），只保留 DDCP；
-5. **DDCP 联调待接线**：USART2（U36-3/5）未接，目前只验证到"插件初始化成功、15 条能力已注册"。
-
-## 10. 低功耗（当前实现：浅睡档）
-
-| 项 | 值 | 说明 |
-|---|---|---|
-| tick | **200 Hz** | 原 500 Hz；唤醒次数降 60%，`pwr_status` 250 ms 仍是 50 tick |
-| 总线轮询 | **5 ms** | 原 2 ms；DDCP 100 ms 应答预算下余量充足 |
-| 空闲 | **`__WFI()`**（`vApplicationIdleHook`） | 两个任务都阻塞时 CPU 进睡眠，SysTick/USART2 空闲中断唤醒 |
-| 开关 | `AXK_LOW_POWER`（`User/main.c`，默认 1） | 置 0 可回到常开跑，用于对比测量 |
-| 未做 | 降频、STOP/STANDBY | 受 100 ms 应答预算与 IWDG 2 s 限制，需要协议层配合才能再往下压 |
-
-> 说明：本板由 5 V 母线供电，主要功耗在负载侧；MCU 侧这一档改动预期把自身平均电流降 30~50%（未实测，需要万用表量 VIN 电流对比 `AXK_LOW_POWER=0/1`）。
+1. **硬件前置未闭合**：PB5/PB6 5V域；六路5V输出负载侧连接器悬疑（gpio-allocation §六）；INA180直接带100nF电容。
+2. 无固件快速过流切断/锁存（250ms不够短路保护，硬件SY6280限流承担）；仅ADC满轨/不新鲜上报。不要把它当安全认证级过流保护。
+3. 零漂仅在全关一次/台架请求时测；无温度补偿、无逐板增益标定存储、无产线工装/OTA/配置持久化。
+4. 事件是负载在位非物理插拔；低电流/纯电容/浪涌边界需产品确认。
+5. 低功耗收益未实测（预期≠实测）；STOP/STANDBY/降频未做。

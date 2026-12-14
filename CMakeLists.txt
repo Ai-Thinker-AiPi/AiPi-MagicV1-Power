@@ -77,6 +77,7 @@ set(SRC_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_clock.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_ch.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_adc.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_math.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_current.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_ddcp_line.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/User/axk_power_ddcp.c"
@@ -131,7 +132,20 @@ set(CMAKE_C_FLAGS   "${COMMON_FLAGS} -std=gnu99")
 set(CMAKE_CXX_FLAGS "${COMMON_FLAGS} -std=gnu++11 -fabi-version=0")
 set(CMAKE_ASM_FLAGS "${COMMON_FLAGS} -x assembler-with-cpp")
 
+# 正式固件默认关闭台架 ASCII 命令台与联调 trace（省 RAM 且保证 USART2 只出现 JSON）。
+option(AXK_POWER_BENCH_CONSOLE "启用台架 ASCII 命令台（会与 DDCP 共用 USART2）" OFF)
+option(AXK_POWER_DEBUG_TRACE "启用 USART1 的最近一收一发 96 B trace" OFF)
+
 add_executable("${TARGET_ARTIFACT}" ${SRC_FILES})
+
+if(AXK_POWER_BENCH_CONSOLE)
+    target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_CONSOLE_ENABLE=1U)
+    message(STATUS "AXK: bench console ENABLED on USART2 (not a release configuration)")
+endif()
+if(AXK_POWER_DEBUG_TRACE)
+    target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_DEBUG_TRACE=1U)
+    message(STATUS "AXK: debug trace ENABLED in USART1 log")
+endif()
 
 target_include_directories("${TARGET_ARTIFACT}" PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Debug"

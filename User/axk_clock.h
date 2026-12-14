@@ -3,8 +3,8 @@
  * @brief   系统时钟初始化：优先外置晶振，满频 120 MHz
  * @author  Ai-Thinker AiPi
  * @date    2026-12-11
- * @note    厂商 SetSysClock() 的 HSE 分支在本板上实测不生效（HSEON 始终为 0），
- *          因此不复用它，改为自己配置并校验 HSE 是否真的起振
+ * @note    不复用厂商 SetSysClock()：本板实测其 HSE 分支不生效。此处自行配置并校验
+ *          实际 SWS 状态；HSE 失败安全回落 HSI，并通过 DDCP 健康位上报降级
  */
 
 #ifndef AXK_CLOCK_H
@@ -30,8 +30,8 @@ typedef enum {
  *              - AXK_CLOCK_SRC_HSE: 外置晶振起振，PLL 取自 HSE
  *              - AXK_CLOCK_SRC_HSI: 晶振未起振，PLL 取自内部 RC
  *              - AXK_ERR_TIMEOUT: PLL 未能锁定（不应发生，属严重异常）
- * @note  分频：AHB = 120 MHz、APB2 = 72 MHz、APB1 = 72 MHz；
- *        APB2 取 /2 是为了让 ADC 时钟 = 60/8 = 7.5 MHz（器件上限 14 MHz）。
+ * @note  分频：AHB = 120 MHz、APB2 = 60 MHz、APB1 = 60 MHz；
+ *        APB2 取 /2 后 ADC 再 /8，ADC 时钟 = 60/8 = 7.5 MHz（器件上限 14 MHz）。
  *        必须在 FreeRTOS 调度器启动前调用
  */
 int32_t axk_clock_init(void);

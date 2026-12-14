@@ -39,18 +39,22 @@ PLUGIN_ID = 1
 # cap_id -> (方法名, 测试入参)
 # 协议层能力上限 AXK_DDCP_TOOLS_MAX = 8，所以是"六路开关 + 一个复用读 + 掩码"
 CAPS = {
-    1: ("ch1", 0),
-    2: ("ch2", 0),
-    3: ("ch3", 0),
-    4: ("ch4", 0),
-    5: ("ch5", 0),
-    6: ("ch6", 0),
-    7: ("read", 0),
-    8: ("mask", 0),
+    1: ("ch1 on/off", 0),
+    2: ("ch2 on/off", 0),
+    3: ("ch3 on/off", 0),
+    4: ("ch4 on/off", 0),
+    5: ("ch5 on/off", 0),
+    6: ("ch6 on/off", 0),
+    7: ("read 0-11", 0),
+    8: ("mask 0-63", 0),
 }
 
-# read 的复用索引：0~5 通道电流、6 故障标志、7 外部 ADC
-READ_MUX = {0: "cur1", 1: "cur2", 2: "cur3", 3: "cur4", 4: "cur5", 5: "cur6", 6: "flg", 7: "exp"}
+# read 的复用索引：0~5 通道电流、6 U13故障、7 外部 ADC、8 负载在位、
+# 9 软件命令态掩码(只读，写掩码是 1.8)、10 ADC 满轨位图、11 健康位图
+READ_MUX = {
+    0: "cur1", 1: "cur2", 2: "cur3", 3: "cur4", 4: "cur5", 5: "cur6",
+    6: "flg", 7: "exp", 8: "plugged", 9: "cmd_mask", 10: "overrange", 11: "health",
+}
 
 
 class Client:
