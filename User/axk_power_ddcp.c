@@ -36,7 +36,7 @@ static volatile int16_t  s_axk_evt_val[AXK_BOARD_CH_NUM];  /**< 待上报事件�
 
 #if (AXK_DEBUG_TRACE != 0U)
 /** @brief 联调日志：最近一条收/发报文的截断副本（printf 只允许状态任务调用） */
-#define AXK_DDCP_TRACE_LEN  80U
+#define AXK_DDCP_TRACE_LEN  32U
 static char s_axk_tr_rx[AXK_DDCP_TRACE_LEN + 1U];
 static char s_axk_tr_tx[AXK_DDCP_TRACE_LEN + 1U];
 static volatile uint16_t s_axk_tr_rx_len;

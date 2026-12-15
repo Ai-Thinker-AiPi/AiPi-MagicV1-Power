@@ -22,24 +22,32 @@ static uint32_t s_axk_zero_q16[AXK_CURRENT_CH_NUM]; /**< 每路零电流平均 A
 /**
  * @brief 每通道系统级线性校准（2026-12-15，当前测试板恒流负载四点标定）
  *
- * 点：14mA / 40mA / 200mA / 1500mA。方法：对每通道四点（固件均值，标准真实值）做普通最小二乘
- * `I_true = a*I_raw + b`。gain_ppm=(a-1)*1e6，offset_ua=round(b*1000)。
- * 仅对 commanded=ON 的通道应用，通道OFF保持输出0；这是系统级增益/零点校准（含分流/基准/ADC偏移综合），
- * 不是规格书常数替代品。系数只对当前板卡和当前温度范围有效，换板/跨温区必须重新标定。
- * 14mA以下/1500mA以上为外推区间，不作精度承诺。
+ * 点：14mA / 40mA / 200mA / 1500mA。方法：每通道四点做普通最小二乘 `I_true=a*I_raw+b`。
+ * 仅当 CMake 显式开启 AXK_POWER_BENCH_CALIBRATION=ON 才编入这组本板台架系数；
+ * 正式默认 OFF（全0恒等映射，只使用规格书公式与通用零点）。换板必须重新标定，不得直接套用。
  */
+#if (AXK_POWER_BENCH_CALIBRATION != 0U)
 typedef struct {
     int32_t gain_ppm;
     int32_t offset_ua;
 } axk_cur_cal_t;
 static const axk_cur_cal_t s_axk_cur_cal[AXK_CURRENT_CH_NUM] = {
-    { -3110,    -4 },   /* CH1: a=0.996889855 b=-0.0039mA */
-    { -2235,   776 },   /* CH2: a=0.997765041 b=+0.7759mA */
-    { -4024,  3305 },   /* CH3: a=0.995975831 b=+3.3049mA */
-    { -2227, -1478 },   /* CH4: a=0.997773359 b=-1.4782mA */
-    {  -231,   378 },   /* CH5: a=0.999768637 b=+0.3778mA */
-    {   686, -1321 }    /* CH6: a=1.000685627 b=-1.3209mA */
+    { -3110,    -4 },   /* CH1 */
+    { -2235,   776 },   /* CH2 */
+    { -4024,  3305 },   /* CH3 */
+    { -2227, -1478 },   /* CH4 */
+    {  -231,   378 },   /* CH5 */
+    {   686, -1321 }    /* CH6 */
 };
+/** @brief 各通道14mA标定节点的原始µA（由恒流14mA实测固件均值得到） */
+static const uint16_t s_axk_cur_raw_knee_ua[AXK_CURRENT_CH_NUM] = {
+    13975U, 13021U, 10683U, 15252U, 13620U, 15336U
+};
+/** @brief 各通道14mA节点在拟合直线上的校准µA（与零点连线，保证低端0→0且节点连续） */
+static const uint16_t s_axk_cur_cal_knee_ua[AXK_CURRENT_CH_NUM] = {
+    13928U, 13768U, 13945U, 13740U, 13995U, 14026U
+};
+#endif
 static volatile uint8_t s_axk_cal_req;          /**< 1=有待执行的零漂校准请求 */
 static uint8_t s_axk_cur_inited;                /**< 校准有效标志 */
 static TickType_t s_axk_snapshot_tick;          /**< 最新发布时的 tick */
@@ -269,12 +277,12 @@ static uint16_t axk_cur_ma_average_update(uint8_t ch, int32_t ma)
 }
 
 /**
- * @brief 读取全部六路电流与外部 ADC 电压（80轮高速交错扫描约145ms+外部ADC），更新12点/3s滑动平均
+ * @brief 读取全部六路电流与外部 ADC 电压（64轮高速交错扫描约116ms+外部ADC），更新12点/3s滑动平均
  *
  * @param[out] *out     读取结果，不可为空
  * @return     int32_t   AXK_OK / AXK_ERR_PARAM / AXK_ERR_STATE / AXK_ERR_TIMEOUT
- * @note  每路640个有效样（80轮×8，换道首样丢弃）以Q16平均后相减零漂，再按
- *        I=(Vout−Vzero)/(R×G) 换算为 µA/四舍五入 mA。样本分布在约145ms窗口而非
+ * @note  每路512个有效样（64轮×8，换道首样丢弃）以Q16平均后相减零漂，再按
+ *        I=(Vout−Vzero)/(R×G) 换算为 µA/四舍五入 mA。样本分布在约116ms窗口而非
  *        单个8.6ms突发，专门解决呼吸灯/PWM动态负载漏峰值造成的均值偏低。
  *        内部不发布快照（调用方决定是否成功）；ADC 正满轨时置 overrange_mask 对应位。
  *        PB0 建立等待用向上取整，1 tick=5 ms，满足 2 ms 要求；任何路径都关闸。
@@ -298,6 +306,7 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
     uint8_t  scan_group;
     uint16_t scan_raw;
     uint8_t  scan_one_sat;
+    uint32_t mask_snapshot;
 
     if (out == NULL) {
         return AXK_ERR_PARAM;
@@ -307,6 +316,7 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
     }
 
     out->overrange_mask = 0U;
+    mask_snapshot = axk_power_ch_get_commanded_mask() & 0x3FU;
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
         scan_sum[ch] = 0UL;
         scan_count[ch] = 0U;
@@ -314,9 +324,9 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
     }
 
     /* 高速交错扫描（v0.2.2）：不再每路连采256次只占8.6ms后等241ms，而是
-     * 80轮×6路×（1次换道丢弃+8次有效）连续覆盖约145ms；每路640个有效样。
+     * 64轮×6路×（1次换道丢弃+8次有效）连续覆盖约116ms；每路512个有效样。
      * 对呼吸灯/PWM瞬态，这能覆盖多个脉动/调制周期并把真实峰值计入均值。
-     * 每路平均约640次（Q16保留小数），再用同一套零点/规格书公式换算。 */
+     * 每路平均约512次（Q16保留小数），再用同一套零点/规格书公式换算。 */
     for (scan_round = 0U; scan_round < AXK_CURRENT_SCAN_ROUNDS; scan_round++) {
         for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
             (void)axk_power_adc_convert(ch, &scan_raw, &scan_one_sat); /* 换道首样丢弃 */
@@ -332,6 +342,11 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
         }
     }
 
+    /* 扫描期间若有开/关命令到达，平均码会混合两种状态：整帧作废，下一周期重测。 */
+    if ((axk_power_ch_get_commanded_mask() & 0x3FU) != mask_snapshot) {
+        return AXK_ERR_BUSY;
+    }
+
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
         mean_q16 = axk_power_math_mean_q16(scan_sum[ch], scan_count[ch]);
         out->raw[ch] = axk_cur_mean_q16_to_code(mean_q16);
@@ -340,13 +355,20 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
         delta_q16 = (int32_t)mean_q16 - (int32_t)s_axk_zero_q16[ch];
         ua = axk_power_math_delta_to_ua(delta_q16, AXK_BOARD_ADC_VREF_MV,
                                         AXK_BOARD_SHUNT_MOHM, AXK_BOARD_INA_GAIN);
-        /* 每通道系统级线性校准仅对导通通道生效；OFF时保持原始归零读数。 */
-        if ((axk_power_ch_get_commanded(ch) == 1) && (ua > AXK_CURRENT_CAL_MIN_UA)) {
-            ua = axk_power_math_calibrate_ua(ua, s_axk_cur_cal[ch].gain_ppm,
-                                             s_axk_cur_cal[ch].offset_ua);
-        } else if (ua <= AXK_CURRENT_CAL_MIN_UA) {
-            ua = 0;   /* 空载底噪/死区：不把校准直线的正截距当成负载电流 */
+#if (AXK_POWER_BENCH_CALIBRATION != 0U)
+        /* 仅对扫描期间快照为ON的通道应用本板台架校准；OFF保持0。
+         * 0~14mA用(0,0)到(raw_knee,cal_knee)的连续线性段，14mA以上用四点拟合直线，
+         * 消除正截距在低端造成的0→数mA跳变；仍只对14~1500mA作精度声明。 */
+        if (((mask_snapshot & (1UL << ch)) != 0UL) && (ua > 0)) {
+            if (ua <= (int32_t)s_axk_cur_raw_knee_ua[ch]) {
+                ua = axk_power_math_calibrate_low_ua(ua, s_axk_cur_raw_knee_ua[ch],
+                                                     s_axk_cur_cal_knee_ua[ch]);
+            } else {
+                ua = axk_power_math_calibrate_ua(ua, s_axk_cur_cal[ch].gain_ppm,
+                                                 s_axk_cur_cal[ch].offset_ua);
+            }
         }
+#endif
         out->ma[ch] = axk_cur_ua_to_ma(ua);
         if (scan_sat[ch] != 0U) {
             out->overrange_mask |= (uint8_t)(1U << ch);

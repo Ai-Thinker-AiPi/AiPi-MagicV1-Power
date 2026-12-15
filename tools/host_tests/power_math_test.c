@@ -57,6 +57,9 @@ int main(void)
     check(axk_power_math_calibrate_ua(1000000, 100000, 500) == 1100500, "cal +10%/+500uA");
     check(axk_power_math_calibrate_ua(1000000, -100000, -500) == 899500, "cal -10%/-500uA");
     check(axk_power_math_calibrate_ua(10683, -4024, 3305) == 13945, "CH3 10.683mA -> 13.945mA calibrated");
+    check(axk_power_math_calibrate_low_ua(0, 10683U, 13945U) == 0, "low cal zero stays zero");
+    check(axk_power_math_calibrate_low_ua(10683, 10683U, 13945U) == 13945, "low cal reaches 14mA knee");
+    check(axk_power_math_calibrate_low_ua(5342, 10683U, 13945U) == 6973, "low cal midpoint monotonic");
     check(axk_power_math_ms_to_ticks_ceil(2U, 200U) == 1U, "2ms at 200Hz must be 1 tick");
     check(axk_power_math_ms_to_ticks_ceil(20U, 200U) == 4U, "20ms at 200Hz = 4 ticks");
     check(axk_power_math_ms_to_ticks_ceil(250U, 200U) == 50U, "250ms at 200Hz = 50 ticks");

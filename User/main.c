@@ -126,6 +126,9 @@ static void axk_task_status(void *param)
                    (unsigned)cur.overrange_mask,
                    (unsigned)s_axk_ddcp_req, (unsigned)s_axk_ddcp_err, (unsigned)s_axk_ddcp_ready,
                    (unsigned)axk_ddcp_line_rx_bytes(), drop_suffix);
+        } else if (rc == AXK_ERR_BUSY) {
+            /* 扫描窗口内命令态变化：本帧作废，不写快照、不清故障；下周期重测。 */
+            printf("[PWR] scan discarded: channel mask changed mid-window\r\n");
         } else {
             if (s_axk_read_fail < 0xFFU) {
                 s_axk_read_fail++;
@@ -229,7 +232,7 @@ static void axk_print_banner(void)
     uint16_t offset = 0U;
     uint8_t  ch;
 
-    printf("\r\n=== AiPi-MagicV1 Power v0.2.4 ===\r\n");
+    printf("\r\n=== AiPi-MagicV1 Power v0.2.5 ===\r\n");
     printf("SYSCLK : %u Hz (%s)\r\n", (unsigned)SystemCoreClock,
            (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x15" : "HSI 8MHz x15 FALLBACK");
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());

@@ -134,7 +134,8 @@ set(CMAKE_ASM_FLAGS "${COMMON_FLAGS} -x assembler-with-cpp")
 
 # 正式固件默认关闭台架 ASCII 命令台与联调 trace（省 RAM 且保证 USART2 只出现 JSON）。
 option(AXK_POWER_BENCH_CONSOLE "启用台架 ASCII 命令台（会与 DDCP 共用 USART2）" OFF)
-option(AXK_POWER_DEBUG_TRACE "启用 USART1 的最近一收一发 96 B trace" OFF)
+option(AXK_POWER_DEBUG_TRACE "启用 USART1 的最近一收一发 32 B trace" OFF)
+option(AXK_POWER_BENCH_CALIBRATION "启用仅本测试板有效的四点台架校准系数（通用发布必须OFF）" OFF)
 
 add_executable("${TARGET_ARTIFACT}" ${SRC_FILES})
 # 采样批大小/去极值个数（默认在 User/axk_power_adc.h；这里仅允许对比实测时覆盖）
@@ -156,6 +157,10 @@ endif()
 if(AXK_POWER_DEBUG_TRACE)
     target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_DEBUG_TRACE=1U)
     message(STATUS "AXK: debug trace ENABLED in USART1 log")
+endif()
+if(AXK_POWER_BENCH_CALIBRATION)
+    target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_POWER_BENCH_CALIBRATION=1U)
+    message(STATUS "AXK: per-board BENCH calibration coefficients ENABLED (not generic release)")
 endif()
 
 target_include_directories("${TARGET_ARTIFACT}" PRIVATE

@@ -17,7 +17,7 @@ cmake --build build -j
 ```
 
 产物：`build/AiPi-MagicV1-Power.elf`、`build/AiPi-MagicV1-Power.bin`。
-默认 console/trace 关闭，上电输出全部关闭（`AXK_POWER_BOOT_ON_MASK=0`），六路校准系数为当前测试板的台架标定值（见 `User/axk_power_current.c` 的 `s_axk_cur_cal[]`）。
+默认 console/trace 关闭，上电输出全部关闭（`AXK_POWER_BOOT_ON_MASK=0`），且**不启用单板台架校准系数**（`AXK_POWER_BENCH_CALIBRATION=OFF`，只走规格书公式）。
 
 ### 1.2 可选编译开关
 
@@ -31,14 +31,15 @@ cmake -B build-trace -G "Unix Makefiles" -DAXK_POWER_DEBUG_TRACE=ON
 cmake --build build-trace -j
 
 # 无主控独立校准台：ADC/零漂校准完成后自动导通六路（mask=0x3F）
-cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63
+cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWER_BENCH_CALIBRATION=ON
 cmake --build build-booton -j
 ```
 
 - `AXK_POWER_BOOT_ON_MASK`：bit0~bit5 = CH1~CH6；默认 **0（正式上电全关）**。`63` 只用于已接好电源/负载的校准台。
+- **单板台架校准必须显式开启**：`-DAXK_POWER_BENCH_CALIBRATION=ON` 才会编入当前测试板14/40/200/1500mA四点拟合的 `s_axk_cur_cal[]`；通用发布必须保持OFF，换板必须重新标定。
 - 对比实验才用：`-DAXK_ADC_SAMPLES=...`、`-DAXK_ADC_TRIM_DROP=0/2`（默认头文件为256、0；正式禁止去极值，实测会低估脉冲负载）。
-- v0.2.4 正常读取固定为80轮×6路交错扫描（每路640有效样、约145ms窗口），不能用 `AXK_ADC_SAMPLES` 改变正常读取；该变量只影响启动零漂/外部ADC等 `read_trimmed` 路径。
-- 默认RAM余量很小（约336B），开console/trace一起会接近/超出可用RAM，不建议叠加。
+- v0.2.5 正常读取为64轮×6路交错扫描（每路512有效样、约116ms窗口；80→64轮为释放CPU余量），不能用 `AXK_ADC_SAMPLES` 改变正常读取；该变量只影响启动零漂/外部ADC等 `read_trimmed` 路径。
+- 默认RAM余量约336B；v0.2.5把trace单缓冲截断到32B后，console/ trace/两者同时重新可链接，但同时开启只余约28B且CPU/日志负载更大，仅限短时调试，禁止发布。
 
 ## 2. Power板烧录与SWD调试
 
@@ -97,7 +98,7 @@ python3 tools/ddcp_client.py --port /dev/ttyUSB0 --timeout 1.0 --enable-ch
 
 **重要安全行为**：即使不加 `--enable-ch`，脚本也会对1.8写 `mask=0`（关闭六路全部输出）。所以在自动导通校准台（`m=3F`）上跑它会把输出关掉；`--enable-ch` 会逐路开/关后再将所有mask写0。需要保持输出时不要直接运行整套脚本，应改用单独报文或先确认负载安全。
 
-`1.7 read` 索引（v0.2.4）：
+`1.7 read` 索引（v0.2.4新增极值，v0.2.5含义不变）：
 
 | 索引 | 含义 |
 |---:|---|
@@ -122,7 +123,7 @@ python3 tools/ddcp_client.py --port /dev/ttyUSB0 --timeout 1.0 --enable-ch
 tools/host_tests/run.sh
 ```
 
-用WSL gcc编译 `User/axk_power_math.c` + `tools/host_tests/power_math_test.c`（`-std=c99 -O2 -Wall -Wextra -Werror`），覆盖Q16平均、码→µV、µA换算、零漂、负值、tick向上取整、µA域每通道线性校准等。当前：**23项全部通过**。修改数学/校准公式后先跑它。
+用WSL gcc编译 `User/axk_power_math.c` + `tools/host_tests/power_math_test.c`（`-std=c99 -O2 -Wall -Wextra -Werror`），覆盖Q16平均、码→µV、µA换算、零漂、负值、tick向上取整、µA域每通道线性校准等。当前：**26项全部通过**（含低端0→14mA分段连续映射断言）。修改数学/校准公式后先跑它。
 
 ### 4.2 `tools/ddcp_selftest/run.sh` — DDCP应答形状断言
 
@@ -130,7 +131,7 @@ tools/host_tests/run.sh
 tools/ddcp_selftest/run.sh
 ```
 
-主机gcc编译 `tools/ddcp_selftest/selftest.c` + `third_party/ddcp` 插件源码（无板卡），检查 `initialize`版本0.2.4、能力数8、`tools/list`别名`read 0-29`、握手前不ready、`ping`、未知工具-32601、范围错-32002、静默规则、坏JSON等。当前：**ALL PASS**（requests=9, errors=3, initialized=1, fails=0）。它只验证应答形状，不代表板卡实测；修改能力/版本号后要同步本文件期望。
+主机gcc编译 `tools/ddcp_selftest/selftest.c` + `third_party/ddcp` 插件源码（无板卡），检查 `initialize`版本0.2.5、能力数8、`tools/list`别名`read 0-29`、握手前不ready、`ping`、未知工具-32601、范围错-32002、静默规则、坏JSON等。当前：**ALL PASS**（requests=9, errors=3, initialized=1, fails=0）。它只验证应答形状，不代表板卡实测；修改能力/版本号后要同步本文件期望。
 
 ### 4.3 自检/算法结果解读
 
@@ -161,7 +162,7 @@ cmake -B build -G "Unix Makefiles"; cmake --build build -j
 tools/flash.sh
 
 # 4) 仅在需要独立校准台时构建/烧录自动导通版本
-cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63
+cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWER_BENCH_CALIBRATION=ON
 cmake --build build-booton -j
 tools/flash.sh build-booton/AiPi-MagicV1-Power.elf
 
@@ -175,5 +176,6 @@ tools/sync-docs.sh --check
 - `AXK_POWER_BOOT_ON_MASK=63` 会在上电校准后自动给六路输出上电；只可在电源、负载、接线已确认的独立校准台使用。
 - 正式发布默认上电全关、console/trace关闭、`AXK_ADC_TRIM_DROP_CNT=0`；不要把台架开关带入发布。
 - `ddcp_client.py` 默认会把1.8 mask写成0而关断六路（见§3警告）。
-- 当前 `s_axk_cur_cal[]` 为2026-12-15测试板恒流14/40/200/1500mA四点台架标定，有效范围约14~1500mA；换板/跨温区需重新标定，不做通用精度承诺。呼吸灯动态精度尚未在同一设置下与标准表最终确认。
-- 旧 `tools/ddcp_selftest/README.md` 中更早的版本/字节数示例可能历史陈旧；以脚本实际输出和本手册§3/§4.2为准。
+- `s_axk_cur_cal[]` 为2026-12-15测试板恒流14/40/200/1500mA四点台架标定，只有 `AXK_POWER_BENCH_CALIBRATION=ON` 才编译进去；默认发布为恒等未标定，有效校准范围约14~1500mA，换板/跨温区需重新标定。v0.2.5 台架固件同时开启 BOOT_ON_MASK=63 与本板校准。呼吸灯动态精度尚未在同一设置下与标准表最终确认。
+- v0.2.5扫描窗口116ms内若通道命令态变化，整帧返回 BUSY并丢弃重测，避免混态快照/误报事件；低端采用0→0、到14mA节点连续的线性段，去除2mA阶跃。
+- `tools/ddcp_selftest/README.md` 已同步到当前v0.2.5期望。

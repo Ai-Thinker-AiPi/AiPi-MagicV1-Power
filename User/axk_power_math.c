@@ -110,6 +110,28 @@ int32_t axk_power_math_calibrate_ua(int32_t ua, int32_t gain_ppm, int32_t offset
 }
 
 /**
+ * @brief 低端0~14mA分段连续线性映射
+ *
+ * @param[in] ua          原始µA
+ * @param[in] raw_knee_ua 14mA标定点原始µA
+ * @param[in] cal_knee_ua 节点校准µA
+ * @return int32_t        映射结果
+ */
+int32_t axk_power_math_calibrate_low_ua(int32_t ua, uint32_t raw_knee_ua, uint32_t cal_knee_ua)
+{
+    int64_t out;
+
+    if ((ua <= 0) || (raw_knee_ua == 0U)) {
+        return 0;
+    }
+    out = ((int64_t)ua * (int64_t)cal_knee_ua + (int64_t)(raw_knee_ua / 2U)) / (int64_t)raw_knee_ua;
+    if (out > 2147483647LL) {
+        return 2147483647;
+    }
+    return (int32_t)out;
+}
+
+/**
  * @brief 毫秒转 RTOS tick（向上取整，正毫秒至少 1 tick）
  *
  * @param[in] ms      延时毫秒

@@ -66,6 +66,17 @@ int32_t axk_power_math_delta_to_ua(int32_t delta_code_q16, uint32_t vref_mv,
 int32_t axk_power_math_calibrate_ua(int32_t ua, int32_t gain_ppm, int32_t offset_ua);
 
 /**
+ * @brief 低端0~14mA分段：以零点和14mA标定节点做连续线性映射
+ *
+ * @param[in] ua          原始µA（带符号）
+ * @param[in] raw_knee_ua 14mA标定点对应的原始µA（>0）
+ * @param[in] cal_knee_ua 该点校准后的µA
+ * @return int32_t        0~cal_knee_ua之间的线性映射；ua<=0返回0
+ * @note  仅用于导通通道且原始值小于等于14mA节点时，使0→0、节点连续，避免正截距在低端造成跳变。
+ */
+int32_t axk_power_math_calibrate_low_ua(int32_t ua, uint32_t raw_knee_ua, uint32_t cal_knee_ua);
+
+/**
  * @brief 毫秒转 RTOS tick：向上取整且正毫秒至少 1 tick
  *
  * @param[in] ms       延时毫秒
