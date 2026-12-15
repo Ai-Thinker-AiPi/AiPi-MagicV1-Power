@@ -53,6 +53,19 @@ int32_t axk_power_math_delta_to_ua(int32_t delta_code_q16, uint32_t vref_mv,
                                     uint32_t shunt_mohm, uint32_t ina_gain);
 
 /**
+ * @brief 系统级线性校准：把原始µA电流换算为校准后µA
+ *
+ * @param[in] ua        规格书公式算出的原始µA（带符号）
+ * @param[in] gain_ppm  增益修正，单位ppm（1e6=1.0；例如-4024=-0.4024%）
+ * @param[in] offset_ua 零点偏移修正（µA，可负）
+ * @return int32_t      校准后µA（四舍五入，饱和到int32范围）
+ * @note   I_cal = ua + round(ua × gain_ppm / 1e6) + offset_ua。
+ *         校准系数按通道由恒流负载14/40/200/1500mA四点最小二乘得到，仅代表当前测试板；
+ *         调用方只在通道导通时应用，通道关闭保持0。
+ */
+int32_t axk_power_math_calibrate_ua(int32_t ua, int32_t gain_ppm, int32_t offset_ua);
+
+/**
  * @brief 毫秒转 RTOS tick：向上取整且正毫秒至少 1 tick
  *
  * @param[in] ms       延时毫秒

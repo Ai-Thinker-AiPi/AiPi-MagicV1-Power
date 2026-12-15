@@ -1,15 +1,15 @@
-# 固件说明（v0.2.1，2026-12-14）
+# 固件说明（v0.2.3，2026-12-15）
 
 > 适用：AiPi-MagicV1 Power 板（CH32V203G6U6，32 KB Flash / 10 KB SRAM）
 > 日志口 USART1 / PA9 / 115200（只发不收）；插件总线 USART2 / PA2-PA3 / 115200 8N1
-> v0.2.0 修复了 2026-12-14 全面评审的软件问题；v0.2.1 新增12点/3s滑动平均电流读取，并根据实测否决“32次去极值”方案（见§1.2与§5）；硬件待确认项见末尾。
+> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）。硬件待确认项见末尾。
 
 ## 1. 驱动分层
 
 ```
 应用（main / DDCP 映射 axk_power_ddcp / 可选台架 console）
   ├── axk_power_ch       六路开关的命令态、校准互斥锁、VBUS 感知、U13 FLG
-  ├── axk_power_current  零漂校准、256次平均→Q16换算、12点/3s滑动平均、原子遥测快照
+  ├── axk_power_current  零漂校准、交错高速扫描→Q16换算、每通道线性校准、12点/3s滑动平均、原子遥测快照
   ├── axk_power_math     纯整数 V→I 换算与 tick 向上取整（宿主可单测）
   ├── axk_power_adc      ADC1 硬件配置、WCH 硬件校准补偿、换道丢弃、批量平均（可选去极值实验）
   └── axk_ddcp_line      USART2 行分帧：RXNE 双缓冲 + TXE 中断环形队列
@@ -36,9 +36,7 @@
 2. **芯片硬件校准**：按 WCH 官方 ADC 例程：ADC 使能后先 `ADC_BufferCmd(DISABLE)`，复位校准、启动校准，
    调 `Get_CalibrationValue(ADC1)` 得到芯片偏移补偿，再 `ADC_BufferCmd(ENABLE)` 打开内部缓冲。
    之后每次转换的校准后码 = `clamp(raw + cal)`（raw=0 归0；达到满轨置饱和；官方示例的钳位口径）。
-3. **每路 256 次普通算术平均（正式默认）**：`AXK_ADC_OVERSAMPLE_CNT=256`、`AXK_ADC_TRIM_DROP_CNT=0`；只累计32位和，不缓存样本数组。
-   7 路总转换约 7×(1+256)×33.6 µs≈60.5 ms，另加外部 ADC 建立等待1 tick（5 ms）。
-   `axk_power_adc_read_trimmed()` 支持编译期去极值实验（每端丢0或2个），但**正式默认必须为0不去极值**。
+3. **每路 640 个有效样、交错高速扫描（v0.2.2+，正常读取）**：`AXK_CURRENT_SCAN_ROUNDS=80`、`AXK_CURRENT_SCAN_GROUP=8`；80轮×6路，每路每次访问先在换道后丢弃1次，再连续取8个有效样；每路640样分布在约145ms（每轮6路约1.8ms），不再每250ms只突发8.6ms。启动零点校准和外部ADC仍用256次批量；`axk_power_adc_read_trimmed()` 的可选去极值实验默认0（正式绝不去极值，实测会低估脉冲负载）。
 4. **Q16 定点保留小数**：`mean_q16 = round(sum×65536/count)`，count=保留样本数（默认256），不先取整成 mV/ADC码。
    `Vout_uV = round(code_q16 × VREF_mV × 1000 / (4096 × 65536))`
    `I_uA = round(Vout_uV × 1000 / (Rshunt_mΩ × Gain))`
@@ -50,11 +48,12 @@
 6. **饱和/不新鲜**：正满轨（校正码4095）置 `overrange_mask` bit0~5（外部ADC为bit6）；DDCP读饱和电流/外部ADC
    返回 `-32005`，不把3.3 V钳位值当真实电流。遥测快照有 `age`；超过 `AXK_CURRENT_SNAPSHOT_STALE_MS=750 ms`
    也返回 `-32005`。
-7. **3 s滑动平均（v0.2.1）**：每路保留最近12个有效快照mA的环形FIFO（`AXK_CURRENT_AVG_WINDOW=12`，uint16历史），
+7. **每通道线性校准（v0.2.3）**：µA换算后、mA四舍五入前，若通道命令ON且原始电流>2mA则应用 `ua += round(ua*gain_ppm/1e6)+offset_uA`；否则归零。系数见`User/axk_power_current.c`的`s_axk_cur_cal[]`：CH1 `(-3110,-4)`、CH2 `(-2235,+776)`、CH3 `(-4024,+3305)`、CH4 `(-2227,-1478)`、CH5 `(-231,+378)`、CH6 `(+686,-1321)`（单位ppm/µA）。来源：2026-12-15本板恒流14/40/200/1500mA四点最小二乘；仅代表当前板卡，14mA以下/1500mA以上为外推，2mA以下故意归零避免正截距误报。
+8. **3 s滑动平均（v0.2.1）**：每路保留最近12个有效快照mA的环形FIFO（`AXK_CURRENT_AVG_WINDOW=12`，uint16历史），
    `ma_avg[ch]=窗口内算术平均（四舍五入）`；12≈250ms×12≈3s，对齐标准功耗仪的平均窗口。启动/重新校准后按已有样本平均，
    12个快照后窗口充满；饱和样本不计入、保留上一有效均值。DDCP `read 12~17` 返回 CH1~CH6 的 ma_avg；
    瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约180 B。
-8. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制整个 `axk_power_current_t`（v0.2.1为68 B）、
+9. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制整个 `axk_power_current_t`（v0.2.1为68 B）、
    递增 `g_axk_telemetry_cnt` 并记 tick；DDCP/console 只经 `axk_power_current_get_snapshot()` 读副本，
    不会再读到 memcpy 半途的混合数据。
 
@@ -87,8 +86,8 @@
 
 - tick **200 Hz**；heap **4608 B**（heap_4；静态核算约360 B，v0.2.1实测 `heap=368 min=368 bytes`）；
   `.stack` 链接脚本固定 **1536 B**（与 ISR 共用）。FreeRTOS IDLE_HOOK=1、TIMERS=0。
-- **RAM 当前构建**：`.data 156 + .bss 7992 + .stack 1536 = 9684 /10240 = 94.6%`（余556 B）。
-  **Flash `.bin 29960 /32768=91.4%`**（余2812 B）。默认关闭 console/trace；打开台架选项会各增占（见 build.md）。
+- **RAM 当前构建（v0.2.3）**：`.data 156 + .bss 8188 + .stack 1536 = 9880 /10240 = 96.5%`（余360 B）。
+  **Flash `.bin 30948 /32768=94.4%`**（余1820 B）。默认关闭 console/trace；打开台架选项会各增占（见 build.md）。
 - 看门狗 IWDG：LSI 标称40 kHz /64 × reload1250 →标称2 s；两任务存活位在临界区更新，均到齐才由状态任务喂；
   连续8次采样失败不再喂狗。LSI/温度容差实际超时需实测，当前日志 printf 路径<数百ms，仍应留余量。
 - 启动：时钟(HSE失败安全回落HSI) →日志 →早期使能IWDG(防WCH校准/启动路径卡死) →通道全关 →ADC硬件校准→零漂校准（带锁）→分帧/DDCP→任务→调度。
@@ -108,8 +107,8 @@
 
 ## 4. 日志与台架命令
 
-USART1 每循环约250 ms 一行（`vTaskDelayUntil` 固定起点；采样约65ms + 打印后睡余下时间）：
-`[PWR] m=命令态掩码 f=U13故障 I=CH1..6 瞬时mA A=CH1..6 12点/3s滑动平均mA e=外部ADC/还原 mV o=ADC满轨位图 d=DDCP请求/错误/握手 r=收字节 [x=丢弃]`
+USART1 每循环约250 ms 一行（`vTaskDelayUntil`；v0.2.2起快速扫描约145ms + 外部ADC/打印，余下时间睡）：
+`[PWR] m=命令态掩码 f=U13故障 I=CH1..6 每周期快速扫描均值mA A=CH1..6 12快照/3s滑动平均mA e=外部ADC/还原 mV o=ADC满轨位图 d=DDCP请求/错误/握手 r=收字节 [x=丢弃]`
 - `o` 非0表示对应位 ADC 正满轨：读电流/外部ADC经DDCP返回 -32005；日志中的 I 值仅供参考，不是真实电流。
 - 初始 banner 带 `ADC: 7.5MHz,239.5cycles,batch=256,drop_each=0,keep=256,hwcal=..`、零漂mV、时钟源（HSI 回落会标 FALLBACK）。
 - 可选台架 console（默认关闭）命令与响应：`stat` 打印 `mask`(命令态)+`flg`(被VBUS门控)+drop；

@@ -88,6 +88,28 @@ int32_t axk_power_math_delta_to_ua(int32_t delta_code_q16, uint32_t vref_mv,
 }
 
 /**
+ * @brief 系统级线性校准：应用每通道增益ppm和零点µA修正
+ *
+ * @param[in] ua        规格书公式算出的原始µA（带符号）
+ * @param[in] gain_ppm  增益修正ppm
+ * @param[in] offset_ua 零点修正µA
+ * @return int32_t      校准后µA
+ */
+int32_t axk_power_math_calibrate_ua(int32_t ua, int32_t gain_ppm, int32_t offset_ua)
+{
+    int64_t corr = axk_power_math_div_round((int64_t)ua * (int64_t)gain_ppm, 1000000LL);
+    int64_t out = (int64_t)ua + corr + (int64_t)offset_ua;
+
+    if (out > 2147483647LL) {
+        return 2147483647;
+    }
+    if (out < -2147483647LL - 1LL) {
+        return (int32_t)(-2147483647LL - 1LL);
+    }
+    return (int32_t)out;
+}
+
+/**
  * @brief 毫秒转 RTOS tick（向上取整，正毫秒至少 1 tick）
  *
  * @param[in] ms      延时毫秒

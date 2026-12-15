@@ -229,17 +229,17 @@ static void axk_print_banner(void)
     uint16_t offset = 0U;
     uint8_t  ch;
 
-    printf("\r\n=== AiPi-MagicV1 Power v0.2.1 ===\r\n");
+    printf("\r\n=== AiPi-MagicV1 Power v0.2.3 ===\r\n");
     printf("SYSCLK : %u Hz (%s)\r\n", (unsigned)SystemCoreClock,
            (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x15" : "HSI 8MHz x15 FALLBACK");
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());
     printf("Kernel : FreeRTOS %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("Bus    : USART2 115200 DDCP RX-IRQ/TX-ring; Log: USART1 115200 TX only\r\n");
     printf("Channel: CH1..CH6 = PB7/PB4/PB3/PA10/PA15/PA12 (commanded mask)\r\n");
-    printf("ADC    : 7.5MHz, 239.5 cycles, batch=%u, drop_each=%u, keep=%u, hwcal=%d LSB\r\n",
-           (unsigned)AXK_CURRENT_OVERSAMPLE_CNT, (unsigned)AXK_ADC_TRIM_DROP_CNT,
-           (unsigned)AXK_ADC_TRIM_KEEP_CNT, (int)axk_power_adc_get_calibration());
-    printf("Log    : [PWR] m=cmd f=U13 I=instant mA A=12-sample/3s avg mA e=exp/input mV o=ovf d=req/err/handshake r=rx x=drops\r\n");
+    printf("ADC    : 7.5MHz, 239.5 cycles, scan=%u x %u x 6, hwcal=%d LSB\r\n",
+           (unsigned)AXK_CURRENT_SCAN_ROUNDS, (unsigned)AXK_CURRENT_SCAN_GROUP,
+           (int)axk_power_adc_get_calibration());
+    printf("Log    : [PWR] m=cmd f=U13 I=fast-scan mean mA A=12-snapshot/3s mean mA e=exp/input mV o=ovf d=req/err/handshake r=rx x=drops\r\n");
 
     printf("Offset :");
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {

@@ -61,13 +61,13 @@ static void expect(int cond, const char *label)
 int main(void)
 {
     axk_ddcp_plugin_t p;
-    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "aipi-power", "0.2.1");
+    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "aipi-power", "0.2.3");
     printf("init rc=%d cap_cnt=%u\n\n", rc, (unsigned)p.cap_cnt);
     expect(rc == AXK_OK, "plugin init");
 
     run(&p, "initialize",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"bl618dg\",\"version\":\"0.1.0\"}}}");
-    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"aipi-power\",\"version\":\"0.2.1\"}") != NULL,
+    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"aipi-power\",\"version\":\"0.2.3\"}") != NULL,
            "initialize serverInfo");
     expect(p.initialized == 0U, "handshake not complete until notification");
 

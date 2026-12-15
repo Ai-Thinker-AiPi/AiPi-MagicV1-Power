@@ -7,8 +7,7 @@
 <p align="center"><em>Power board firmware for AiPi-MagicV1 (Magic Box Gen 1)</em></p>
 
 **English summary.** Firmware for the AiPi-MagicV1 Power board (CH32V203G6U6, 32 KB Flash / 10 KB SRAM):
-six switched 5 V outputs, six INA180A3 high-side current-sense channels with 256-sample
-arithmetic averaging, a 12-snapshot (3 s) moving-average readout and physical V→I conversion, one gated external ADC input, a DDCP v1.5.2 MCP-server plugin on
+six switched 5 V outputs, six INA180A3 high-side current-sense channels with interleaved fast-scan averaging, per-channel offset/gain calibration, a 12-snapshot (3 s) moving-average readout and physical V→I conversion, one gated external ADC input, a DDCP v1.5.2 MCP-server plugin on
 USART2, and health/over-range diagnostics. Build with CMake in WSL2 using the bundled RISC-V toolchain.
 
 ## 1. 功能与工作方式
@@ -21,7 +20,7 @@ USART2, and health/over-range diagnostics. Build with CMake in WSL2 using the bu
   PB6 读 U13 FLG（低有效），仅 VBUS 在位时解释为故障。**六路 SY6280 没有故障回读脚**。
 - 电流测量算法（`User/axk_power_math.c`）：ADC1 12 位、VDDA 标称 3300 mV、ADCCLK 7.5 MHz、采样时间
   **239.5 周期**；按 WCH 官方流程关闭内部缓冲校准、`Get_CalibrationValue` 偏移补偿、校准后打开内部缓冲；
-  换道首样丢弃；每路 **256 次普通算术平均**（不做去极值；实测去极值会低估脉冲负载均值），Q16 平均保留小数位后换算；另提供最近 **12 个快照的3 s滑动平均**（DDCP只读索引12~17，对齐标准功耗仪的3 s窗口）：
+  换道首样丢弃；v0.2.2起正常读取改用 **80轮×6路交错扫描，每路640个有效样分布约145ms**（每次换道丢弃1次+连续8个有效样），普通算术平均后Q16换算；另提供最近 **12 个快照的3 s滑动平均**（DDCP只读索引12~17）。v0.2.3在µA域叠加**每通道系统级线性校准**（恒流14/40/200/1500mA四点最小二乘；表见`s_axk_cur_cal[]`与校准记录）。启动零漂校准与外部ADC仍用原256次批量读取：
   `Vout = ADC码 × VREF / 4096`，`I = (Vout − Vzero) / (Rshunt × Gain)`。
   标称 10 mΩ×100=1 V/A，故 1 µV 输出=1 µA；固件算 µA 后四舍五入 mA。**整数 mV 不再直接当 mA**。
 - ADC 正满轨（码 4095，输出约 ≥3.30 V）单列 `overrange_mask`，不当作有效电流；host 读饱和通道/外部 ADC 返回 -32005。
@@ -86,7 +85,7 @@ cmake -B build-trace -G "Unix Makefiles" -DAXK_POWER_DEBUG_TRACE=ON   # 仅额�
 cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 # 仅独立校准台：校准完成后自动六路全开
 ```
 
-当前默认尺寸（v0.2.1，2026-12-14 构建）：`.bin 30408 B / 32768 = 92.8%`；RAM `.data 156 + .bss 8188 + .stack 1536 = 9880 B / 10240 = 96.5%`（余 360 B）。详细/实测方法见 **[docs/build.md](docs/build.md)**。
+当前默认尺寸（v0.2.3，2026-12-15 构建）：`.bin 30948 B / 32768 = 94.4%`；RAM `.data 156 + .bss 8188 + .stack 1536 = 9880 B / 10240 = 96.5%`（余 360 B）。详细/实测方法见 **[docs/build.md](docs/build.md)**。
 
 ## 5. 验证与烧录
 

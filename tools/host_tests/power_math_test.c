@@ -53,6 +53,10 @@ int main(void)
     ua = axk_power_math_delta_to_ua(-65536, vref, 10U, 100U);
     check(near(ua, -806, 1), "negative delta remains signed for caller clamp");
     check(axk_power_math_delta_to_ua(delta, vref, 0U, 100U) == 0, "zero shunt safe");
+    check(axk_power_math_calibrate_ua(1000000, 0, 0) == 1000000, "cal identity");
+    check(axk_power_math_calibrate_ua(1000000, 100000, 500) == 1100500, "cal +10%/+500uA");
+    check(axk_power_math_calibrate_ua(1000000, -100000, -500) == 899500, "cal -10%/-500uA");
+    check(axk_power_math_calibrate_ua(10683, -4024, 3305) == 13945, "CH3 10.683mA -> 13.945mA calibrated");
     check(axk_power_math_ms_to_ticks_ceil(2U, 200U) == 1U, "2ms at 200Hz must be 1 tick");
     check(axk_power_math_ms_to_ticks_ceil(20U, 200U) == 4U, "20ms at 200Hz = 4 ticks");
     check(axk_power_math_ms_to_ticks_ceil(250U, 200U) == 50U, "250ms at 200Hz = 50 ticks");

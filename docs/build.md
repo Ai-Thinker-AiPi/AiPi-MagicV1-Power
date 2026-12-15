@@ -2,7 +2,7 @@
 
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（Linux x64 工具链，不在 Windows 原生 shell 跑）
-> 更新：2026-12-14（固件 v0.2.1）
+> 更新：2026-12-15（固件 v0.2.3）
 
 ## 1. 子模块
 
@@ -54,7 +54,7 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
 
 | 项 | 值 |
 |---|---:|
-| Flash `.bin` | **30408 B / 32768 B = 92.8%**，余 2360 B |
+| Flash `.bin` | **30948 B / 32768 B = 94.4%**，余 1820 B |
 | `.data` | 156 B |
 | `.bss`（readelf，不含 `.stack`） | 8188 B |
 | `.stack` | 1536 B（链接脚本 `__stack_size=1536`，与 ISR 共用） |
@@ -69,6 +69,7 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
   v0.2.1（普通256+12点平均）实测空闲水位：`status=106 bus=256 heap=368 min=368 bytes`，即 status 剩106/320字、bus剩256/512字。
   这是空闲负载水位，仍需补最坏路径（tools/list、512 B 最大请求、错误应答、全部 read）压力后复核且留≥25%余量再缩栈；
   旧文档的“空闲608 B/状态384字/总线256字”等是旧构建数据，已废弃。
+- v0.2.3 模型：正常读取每250ms周期80轮×6路×（1丢弃+8有效）≈145ms；加上外部ADC约13ms+打印。日志`I=`为640样快速均值，`A=`为12快照≈3s均值。每通道µA校准系数在`s_axk_cur_cal[]`（本板台架标定）。
 - 可选台架选项成本（实测自 size）：console 约 +148 B RAM、+1.12 KB text；trace约 +352 B RAM、+356 B text。默认两者共释放约500 B。
 - 编译器：CMake 仅 `-Wunused`（未默认 -Wall/-Wextra）；严格手测 `-Wall -Wextra -Wshadow -Wundef` 对 User+DDCP 源码无警告。
   `Get_CalibrationValue` 等库函数会带入 newlib `_close/_fstat/...` 5 条“not implemented”链接警告，是 nano.specs 固有，不是本次代码警告。

@@ -20,12 +20,18 @@
 #define AXK_CURRENT_CAL_CNT            AXK_ADC_OVERSAMPLE_CNT /**< 零漂校准批量次数 256 */
 /** @brief 滑动平均窗口：每250ms一个快照，12个=标准功耗测试仪的3s平均窗口 */
 #define AXK_CURRENT_AVG_WINDOW         12U
+/** @brief 交错高速扫描：80轮×每路每次连续取8个有效样=640样/路；6路交错覆盖约145ms */
+#define AXK_CURRENT_SCAN_ROUNDS        80U
+#define AXK_CURRENT_SCAN_GROUP         8U
+#define AXK_CURRENT_SCAN_SAMPLES       (AXK_CURRENT_SCAN_ROUNDS * AXK_CURRENT_SCAN_GROUP)
 /** @brief 零漂合理性上限（mV，INA 输出）：超过判定为带载/异常，拒绝写坏偏移 */
 #define AXK_CURRENT_CAL_MAX_MV         50U
 /** @brief 遥测快照陈旧阈值（ms）：超过认为采样任务失效 */
 #define AXK_CURRENT_SNAPSHOT_STALE_MS  750U
 /** @brief 外部 ADC 满轨标志在 overrange_mask 中的位 */
 #define AXK_CURRENT_EXP_OVERRANGE_BIT  0x40U
+/** @brief 线性校准最小原始电流（µA）：低于此值（含空载导通底噪）不应用校准截距，直接归零；校准有效范围14~1500mA */
+#define AXK_CURRENT_CAL_MIN_UA         2000
 
 /**
  * @brief 一次完整采样的结果（发布到 g_axk_telemetry 的是原子快照副本）
