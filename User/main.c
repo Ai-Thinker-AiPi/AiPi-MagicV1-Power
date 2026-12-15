@@ -316,6 +316,17 @@ int main(void)
 
     axk_print_banner();
 
+    /* 上电默认导通掩码（CMake AXK_POWER_BOOT_ON_MASK，默认0=正式全关）。
+     * 独立校准台可设63(六路全开)：必须在ADC/零漂校准完成之后才打开输出，
+     * 这样上电零漂仍是真实全关零电流值；随后状态任务正常读各通道（空载通道即测得导通共模零偏）。 */
+#if (AXK_POWER_BOOT_ON_MASK != 0U)
+    if (axk_power_ch_set_mask((uint32_t)AXK_POWER_BOOT_ON_MASK) != AXK_OK) {
+        axk_boot_fatal("boot on mask");
+    }
+    printf("BootOn : mask=0x%02X (bench auto-enable after zero calibration)\r\n",
+           (unsigned)axk_power_ch_get_commanded_mask());
+#endif
+
     if (xTaskCreate(axk_task_status, "pwr_status", AXK_TASK_STATUS_STACK, NULL,
                     AXK_TASK_STATUS_PRIO, NULL) != pdPASS) {
         axk_boot_fatal("status task");

@@ -83,6 +83,7 @@ cmake --build build -j
 ```bash
 cmake -B build-bench -G "Unix Makefiles" -DAXK_POWER_BENCH_CONSOLE=ON   # 仅台架：USART2 允许 ASCII
 cmake -B build-trace -G "Unix Makefiles" -DAXK_POWER_DEBUG_TRACE=ON   # 仅额外日志 trace
+cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 # 仅独立校准台：校准完成后自动六路全开
 ```
 
 当前默认尺寸（v0.2.1，2026-12-14 构建）：`.bin 30408 B / 32768 = 92.8%`；RAM `.data 156 + .bss 8188 + .stack 1536 = 9880 B / 10240 = 96.5%`（余 360 B）。详细/实测方法见 **[docs/build.md](docs/build.md)**。

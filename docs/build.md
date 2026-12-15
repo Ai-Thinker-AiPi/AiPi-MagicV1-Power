@@ -35,6 +35,11 @@ cmake --build build-bench -j
 # 仅打开 USART1 的最近一收一发 trace（缓冲从 96 改 80 B×4，省 RAM）
 cmake -B build-trace -G "Unix Makefiles" -DAXK_POWER_DEBUG_TRACE=ON
 cmake --build build-trace -j
+
+# 无主机独立校准台：上电零点校准完成后自动导通六路(bitmask 0x3F)
+# 仅用于已确认接好负载/电源的测试台！正式默认 AXK_POWER_BOOT_ON_MASK=0 保持全关
+cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63
+cmake --build build-booton -j
 ```
 默认与单独选项的构建均验证通过；同时开两个选项也恰好能链接但只余约 56 B RAM，不建议长稳用。
 
