@@ -200,6 +200,45 @@ static uint16_t axk_cur_ma_average_get(uint8_t ch)
 }
 
 /**
+ * @brief 计算某路12点滑动窗口内的最小/最大瞬时均值
+ *
+ * @param[in] ch 通道下标0~5
+ * @param[out] *out_min 窗口最小mA（可为0）；尚无样本时为0
+ * @param[out] *out_max 窗口最大mA；尚无样本时为0
+ * @note 窗口最多12个点；环形缓冲在未满时有效位置为0..fill-1，满后12个位置全部有效。
+ */
+static void axk_cur_window_range(uint8_t ch, uint16_t *out_min, uint16_t *out_max)
+{
+    uint8_t fill = s_axk_ma_fill[ch];
+    uint8_t i;
+    uint16_t lo;
+    uint16_t hi;
+    uint16_t v;
+
+    if ((out_min == NULL) || (out_max == NULL)) {
+        return;
+    }
+    if (fill == 0U) {
+        *out_min = 0U;
+        *out_max = 0U;
+        return;
+    }
+    lo = s_axk_ma_hist[ch][0];
+    hi = lo;
+    for (i = 1U; i < fill; i++) {
+        v = s_axk_ma_hist[ch][i];
+        if (v < lo) {
+            lo = v;
+        }
+        if (v > hi) {
+            hi = v;
+        }
+    }
+    *out_min = lo;
+    *out_max = hi;
+}
+
+/**
  * @brief 把一个有效瞬时mA计入12点环形窗口并返回新的窗口平均
  *
  * @param[in] ch 通道下标0~5
@@ -317,6 +356,7 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
         } else {
             out->ma_avg[ch] = axk_cur_ma_average_get(ch);
         }
+        axk_cur_window_range(ch, &out->ma_min[ch], &out->ma_max[ch]);
     }
 
     /* 外部 ADC：接通分压网络 → 至少 2 ms 的整 tick 等待 → 256次普通平均 → 关闸 */

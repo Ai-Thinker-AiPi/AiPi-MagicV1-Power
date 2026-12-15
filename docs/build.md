@@ -2,7 +2,7 @@
 
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（Linux x64 工具链，不在 Windows 原生 shell 跑）
-> 更新：2026-12-15（固件 v0.2.3）
+> 更新：2026-12-15（固件 v0.2.4）
 
 ## 1. 子模块
 
@@ -54,13 +54,13 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
 
 | 项 | 值 |
 |---|---:|
-| Flash `.bin` | **30948 B / 32768 B = 94.4%**，余 1820 B |
+| Flash `.bin` | **31168 B / 32768 B = 95.1%**，余 1600 B |
 | `.data` | 156 B |
-| `.bss`（readelf，不含 `.stack`） | 8188 B |
+| `.bss`（readelf，不含 `.stack`） | 8212 B |
 | `.stack` | 1536 B（链接脚本 `__stack_size=1536`，与 ISR 共用） |
-| **RAM 已用** | **156+8188+1536=9880 /10240 B = 96.5%，余 360 B** |
+| **RAM 已用** | **156+8212+1536=9904 /10240 B = 96.7%，余 336 B** |
 | FreeRTOS heap（`ucHeap`） | 4608 B（heap_4） |
-| 默认 RAM 大对象 | 2×513 B RX 双缓冲、768 B TX 环、564 B `s_axk_ddcp_plugin`、312 B newlib `__sf`、68 B 遥测、约180 B 12点×6路滑动平均状态等 |
+| 默认 RAM 大对象 | 2×513 B RX 双缓冲、768 B TX 环、564 B `s_axk_ddcp_plugin`、312 B newlib `__sf`、92 B 遥测、约180 B 12点×6路滑动平均状态等 |
 
 - 三任务：idle 128 字（`configMINIMAL_STACK_SIZE`）、`pwr_status` 320 字、`pwr_bus` 512 字；
   `configUSE_TIMERS=0`、tick 200 Hz、`AXK_LOW_POWER=1` 空闲 WFI。

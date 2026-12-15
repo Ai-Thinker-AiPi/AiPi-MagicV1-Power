@@ -227,8 +227,9 @@ static int32_t axk_cap_ch6(int16_t in, int16_t *out)
 /**
  * @brief 能力 1.7：复用只读访问
  *
- * @param[in]  in  0~17；0~5 瞬时电流mA、6 U13故障、7 外部输入mV、8 负载在位位图、
- *                 9 命令态掩码、10 ADC满轨位图、11 健康位图、12~17 CH1~CH6滑动平均mA
+ * @param[in]  in  0~29；0~5 瞬时电流mA、6 U13故障、7 外部输入mV、8 负载在位位图、
+ *                 9 命令态掩码、10 ADC满轨位图、11 健康位图、12~17 CH1~CH6滑动平均mA、
+ *                 18~23 同一3s窗口最大值mA、24~29 同一窗口最小值mA
  * @param[out] *out 对应读数，不可为空
  * @return     int32_t AXK_OK / AXK_DDCP_E_APP_RANGE / AXK_DDCP_E_APP_FAULT
  * @note  电流/平均/外部ADC/在位图都要求快照成功且新鲜；电流/平均或外部ADC正满轨(Vout可能
@@ -262,6 +263,30 @@ static int32_t axk_cap_read(int16_t in, int16_t *out)
             return AXK_DDCP_E_APP_FAULT;
         }
         *out = axk_ddcp_clamp_i16((int32_t)snap.ma_avg[ch]);
+        return AXK_OK;
+    }
+    if ((in >= (int16_t)AXK_POWER_READ_MAX_BASE) && (in <= (int16_t)AXK_POWER_READ_MAX_END)) {
+        uint8_t ch = (uint8_t)(in - (int16_t)AXK_POWER_READ_MAX_BASE);
+        rc = axk_power_current_get_snapshot(&snap, NULL);
+        if (rc != AXK_OK) {
+            return AXK_DDCP_E_APP_FAULT;
+        }
+        if ((snap.overrange_mask & (uint8_t)(1U << ch)) != 0U) {
+            return AXK_DDCP_E_APP_FAULT;
+        }
+        *out = axk_ddcp_clamp_i16((int32_t)snap.ma_max[ch]);
+        return AXK_OK;
+    }
+    if ((in >= (int16_t)AXK_POWER_READ_MIN_BASE) && (in <= (int16_t)AXK_POWER_READ_MIN_END)) {
+        uint8_t ch = (uint8_t)(in - (int16_t)AXK_POWER_READ_MIN_BASE);
+        rc = axk_power_current_get_snapshot(&snap, NULL);
+        if (rc != AXK_OK) {
+            return AXK_DDCP_E_APP_FAULT;
+        }
+        if ((snap.overrange_mask & (uint8_t)(1U << ch)) != 0U) {
+            return AXK_DDCP_E_APP_FAULT;
+        }
+        *out = axk_ddcp_clamp_i16((int32_t)snap.ma_min[ch]);
         return AXK_OK;
     }
     switch (in) {
@@ -340,7 +365,7 @@ static const axk_ddcp_plugin_cap_t s_axk_caps[AXK_DDCP_CAP_CNT] = {
     { AXK_DDCP_PLUGIN_ID, 4U, "ch4 on/off", axk_cap_ch4  },
     { AXK_DDCP_PLUGIN_ID, 5U, "ch5 on/off", axk_cap_ch5  },
     { AXK_DDCP_PLUGIN_ID, 6U, "ch6 on/off", axk_cap_ch6  },
-    { AXK_DDCP_PLUGIN_ID, 7U, "read 0-17", axk_cap_read },
+    { AXK_DDCP_PLUGIN_ID, 7U, "read 0-29", axk_cap_read },
     { AXK_DDCP_PLUGIN_ID, 8U, "mask 0-63", axk_cap_mask },
 };
 

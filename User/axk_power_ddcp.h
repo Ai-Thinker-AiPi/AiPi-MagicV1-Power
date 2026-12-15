@@ -14,7 +14,7 @@
 
 #define AXK_DDCP_PLUGIN_ID            1U      /**< 本插件编号 */
 #define AXK_DDCP_SERVER_NAME          "aipi-power"
-#define AXK_DDCP_SERVER_VER           "0.2.3"
+#define AXK_DDCP_SERVER_VER           "0.2.4"
 /** @brief 是否在 USART1 日志打印最近一收一发（0=正式固件不带 4×97 B trace 缓存） */
 #ifndef AXK_DEBUG_TRACE
 #define AXK_DEBUG_TRACE              0U
@@ -30,7 +30,11 @@
 #define AXK_POWER_READ_HEALTH         11      /**< 健康位图，见下；0~3 为最重要的状态 */
 #define AXK_POWER_READ_AVG_BASE       12      /**< 12~17=CH1~CH6 最近12个快照滑动平均电流 mA（约3s，对齐标准功耗仪） */
 #define AXK_POWER_READ_AVG_END        17      /**< 平均电流索引上界 */
-#define AXK_POWER_READ_MAX            17      /**< 可接受的最高只读索引 */
+#define AXK_POWER_READ_MAX_BASE       18      /**< 18~23=CH1~CH6 同一12快照窗口内最大值 mA */
+#define AXK_POWER_READ_MAX_END        23      /**< 最大电流索引上界 */
+#define AXK_POWER_READ_MIN_BASE       24      /**< 24~29=CH1~CH6 同一12快照窗口内最小值 mA */
+#define AXK_POWER_READ_MIN_END        29      /**< 最小电流索引上界 */
+#define AXK_POWER_READ_LIMIT          29      /**< 可接受的最高只读索引 */
 
 #define AXK_POWER_HEALTH_CLOCK_HSI      0x0001U /**< bit0: 1=HSE 不可用已回落 HSI */
 #define AXK_POWER_HEALTH_USB_PRESENT    0x0002U /**< bit1: 1=PB5 检出 VBUS 在位 */

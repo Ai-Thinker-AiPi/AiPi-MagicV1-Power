@@ -45,7 +45,7 @@ CAPS = {
     4: ("ch4 on/off", 0),
     5: ("ch5 on/off", 0),
     6: ("ch6 on/off", 0),
-    7: ("read 0-17", 0),
+    7: ("read 0-29", 0),
     8: ("mask 0-63", 0),
 }
 
@@ -55,6 +55,8 @@ READ_MUX = {
     0: "cur1", 1: "cur2", 2: "cur3", 3: "cur4", 4: "cur5", 5: "cur6",
     6: "flg", 7: "exp", 8: "plugged", 9: "cmd_mask", 10: "overrange", 11: "health",
     12: "avg1", 13: "avg2", 14: "avg3", 15: "avg4", 16: "avg5", 17: "avg6",
+    18: "max1", 19: "max2", 20: "max3", 21: "max4", 22: "max5", 23: "max6",
+    24: "min1", 25: "min2", 26: "min3", 27: "min4", 28: "min5", 29: "min6",
 }
 
 
