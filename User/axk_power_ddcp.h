@@ -14,7 +14,7 @@
 
 #define AXK_DDCP_PLUGIN_ID            1U      /**< 本插件编号 */
 #define AXK_DDCP_SERVER_NAME          "power"
-#define AXK_DDCP_SERVER_VER           "0.2.7"
+#define AXK_DDCP_SERVER_VER           "0.2.8"
 /** @brief 是否在 USART1 日志打印最近一收一发（0=正式固件不带 4×97 B trace 缓存） */
 #ifndef AXK_DEBUG_TRACE
 #define AXK_DEBUG_TRACE              0U

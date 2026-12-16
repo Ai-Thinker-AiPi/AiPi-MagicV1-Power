@@ -26,28 +26,36 @@ static int32_t cap_mask_like(int16_t in, int16_t *out)
 static const axk_ddcp_plugin_cap_t caps[8] = {
     { .plugin_id = 1, .cap_id = 1, .alias = "power.ch1", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH1 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH1 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = 1, .cap_id = 2, .alias = "power.ch2", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH2 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH2 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = 1, .cap_id = 3, .alias = "power.ch3", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH3 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH3 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = 1, .cap_id = 4, .alias = "power.ch4", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH4 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH4 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = 1, .cap_id = 5, .alias = "power.ch5", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH5 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH5 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = 1, .cap_id = 6, .alias = "power.ch6", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH6 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH6 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = 1, .cap_id = 7, .alias = "power.read", .exec = cap_stub,
       .kind = AXK_DDCP_TOOL_KIND_SENSOR, .has_kind = 1U,
-      .desc = "读遥测索引0-29：电流mA/电压mV/位图" },
+      .desc = "读遥测索引0-29：电流mA/电压mV/位图", .has_working_current = 1U,
+      .working_current = 20U },
     { .plugin_id = 1, .cap_id = 8, .alias = "power.mask", .exec = cap_mask_like,
       .kind = AXK_DDCP_TOOL_KIND_CONTROL, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "设置六路开关掩码：bit0-5对应CH1-CH6", .min = 0, .max = 63 },
+      .unit = "", .desc = "设置六路开关掩码：bit0-5对应CH1-CH6", .min = 0, .max = 63,
+      .has_working_current = 1U, .working_current = 20U },
 };
 static int32_t wr(void *ctx, const uint8_t *buf, uint16_t len)
 {
@@ -82,13 +90,13 @@ static void expect(int cond, const char *label)
 int main(void)
 {
     axk_ddcp_plugin_t p;
-    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "power", "0.2.7");
+    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "power", "0.2.8");
     printf("init rc=%d cap_cnt=%u\n\n", rc, (unsigned)p.cap_cnt);
     expect(rc == AXK_OK, "plugin init");
 
     run(&p, "initialize",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"bl618dg\",\"version\":\"0.1.0\"}}}");
-    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.7\"}") != NULL,
+    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.8\"}") != NULL,
            "initialize serverInfo");
     expect(p.initialized == 0U, "handshake not complete until notification");
 
@@ -140,7 +148,8 @@ int main(void)
         expect(pages > 1U, "v1.6 rich metadata is paginated");
         expect(got_cnt == 8U, "all 8 tools collected across pages");
         for (i = 0U; i < got_cnt; i++) {
-            expect(got[i].has_working_current == 0U, "Power tools leave working_current unknown (load-dependent)");
+            expect((got[i].has_working_current == 1U) && (got[i].working_current == 20U),
+                   "Power tools declare working_current=20mA");
             if (got[i].cap_id == 1U) {
                 expect(strcmp(got[i].name, "power.ch1") == 0, "tool1 real display name power.ch1");
                 expect((got[i].has_kind == 1U) && (got[i].kind == AXK_DDCP_TOOL_KIND_ACTUATOR), "tool1 kind actuator");

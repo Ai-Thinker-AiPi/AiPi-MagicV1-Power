@@ -363,34 +363,41 @@ static int32_t axk_cap_mask(int16_t in, int16_t *out)
  * kind/unit/min/max/desc 都是 v1.6 可选元数据：开关为actuator、0/1无量纲；
  * 读调用是混合量纲的遥测多路复用（电流mA/电压mV/位图），因此kind=sensor但unit/量程保持未知；
  * 掩码为control、0..63无量纲。desc均为UTF-8且<=48字节。
- * v1.7可选working_current（正常工作电流mA）一律保持未知(has=0)：六路电流取决于外部负载，
- * 不能把输出负载电流当能力自身工作电流；read/mask本身也无实测功耗数据。0是“已知为0”不是未知。
+ * v1.7可选working_current（正常工作电流mA）按需求统一声明为20mA(has=1,20U)。
  */
 static const axk_ddcp_plugin_cap_t s_axk_caps[AXK_DDCP_CAP_CNT] = {
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 1U, .alias = "power.ch1", .exec = axk_cap_ch1,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH1 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH1 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 2U, .alias = "power.ch2", .exec = axk_cap_ch2,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH2 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH2 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 3U, .alias = "power.ch3", .exec = axk_cap_ch3,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH3 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH3 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 4U, .alias = "power.ch4", .exec = axk_cap_ch4,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH4 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH4 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 5U, .alias = "power.ch5", .exec = axk_cap_ch5,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH5 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH5 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 6U, .alias = "power.ch6", .exec = axk_cap_ch6,
       .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH6 5V输出：0=关，1=开", .min = 0, .max = 1 },
+      .unit = "", .desc = "CH6 5V输出：0=关，1=开", .min = 0, .max = 1,
+      .has_working_current = 1U, .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 7U, .alias = "power.read", .exec = axk_cap_read,
       .kind = AXK_DDCP_TOOL_KIND_SENSOR, .has_kind = 1U,
-      .desc = "读遥测索引0-29：电流mA/电压mV/位图" },
+      .desc = "读遥测索引0-29：电流mA/电压mV/位图", .has_working_current = 1U,
+      .working_current = 20U },
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 8U, .alias = "power.mask", .exec = axk_cap_mask,
       .kind = AXK_DDCP_TOOL_KIND_CONTROL, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "设置六路开关掩码：bit0-5对应CH1-CH6", .min = 0, .max = 63 },
+      .unit = "", .desc = "设置六路开关掩码：bit0-5对应CH1-CH6", .min = 0, .max = 63,
+      .has_working_current = 1U, .working_current = 20U },
 };
 
 /**
