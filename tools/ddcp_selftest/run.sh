@@ -24,7 +24,8 @@ fi
 
 echo "== 编译（DDCP $(cat "${DDCP}/VERSION" 2>/dev/null || echo '?')）"
 cc -std=gnu99 -O1 -Wall -Wextra \
-    -I "${DDCP}/include" -I "${DDCP}/config" \
+    -DAXK_DDCP_PLUGIN_PAGE_MAX=3U \
+    -I "${DDCP}/include" -I "${DDCP}/config" -I "${REPO_ROOT}/User" \
     "${REPO_ROOT}/tools/ddcp_selftest/selftest.c" \
     "${DDCP}/src/axk_ddcp.c" \
     "${DDCP}/src/axk_ddcp_plugin.c" \

@@ -127,6 +127,72 @@ class Client:
         self.send_raw(msg)
 
 
+TOOL_KINDS = ("sensor", "actuator", "interaction", "control", "compute")
+
+
+def _is_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _text_ok(v: object, max_bytes: int) -> bool:
+    if not isinstance(v, str):
+        return False
+    b = v.encode("utf-8")
+    return len(b) <= max_bytes and all(c >= 0x20 and c != 0x7F for c in b)
+
+
+def metadata_text(tool: dict, failures: list[str]) -> str:
+    """按DDCP v1.6.1显示可选元数据；缺键=未知(has=0)，字段非法单独报异常但不丢工具。"""
+    wire = str(tool.get("name", "?"))
+    parts = [f"name={tool.get('description', '(missing)')!r}"]
+    kind = tool.get("kind", None)
+    if kind is None:
+        parts.append("kind=unknown")
+    elif kind in TOOL_KINDS:
+        parts.append(f"kind={kind}")
+    else:
+        parts.append(f"kind=INVALID({kind!r})")
+        failures.append(f"tool {wire}: invalid kind {kind!r}")
+    unit = tool.get("unit", None)
+    if unit is None:
+        parts.append("unit=unknown")
+    elif _text_ok(unit, 8):
+        parts.append(f"unit={unit!r}")
+    else:
+        parts.append(f"unit=INVALID({unit!r})")
+        failures.append(f"tool {wire}: invalid unit {unit!r}")
+    spans = {}
+    for key in ("min", "max"):
+        val = tool.get(key, None)
+        if val is None:
+            parts.append(f"{key}=unknown")
+        elif _is_int(val) and -32768 <= val <= 32767:
+            spans[key] = val
+            parts.append(f"{key}={val}")
+        else:
+            parts.append(f"{key}=INVALID({val!r})")
+            failures.append(f"tool {wire}: invalid {key} {val!r}")
+    if "min" in spans and "max" in spans and spans["min"] > spans["max"]:
+        failures.append(f"tool {wire}: min>max ({spans['min']}>{spans['max']}); range must be unknown")
+    desc = tool.get("desc", None)
+    if desc is None:
+        parts.append("desc=unknown")
+    elif _text_ok(desc, 48):
+        parts.append(f"desc={desc!r}")
+    else:
+        parts.append(f"desc=INVALID({desc!r})")
+        failures.append(f"tool {wire}: invalid desc")
+    wc = tool.get("working_current", None)
+    if wc is None:
+        parts.append("working_current=unknown")
+    elif _is_int(wc) and 0 <= wc <= 65535:
+        parts.append(f"working_current={wc}mA")
+    else:
+        parts.append(f"working_current=INVALID({wc!r})")
+        failures.append(f"tool {wire}: invalid working_current {wc!r}")
+    return " ".join(parts)
+
+
 def call_cap(cli: Client, cap_id: int, name: str, value: int) -> None:
     resp = cli.request("tools/call", {"name": f"{PLUGIN_ID}.{cap_id}", "arguments": {"value": value}})
     if resp is None:
@@ -196,9 +262,7 @@ def main() -> int:
                 break
         print(f"  工具数 = {len(tools)}（{pages} 页）")
         for tool in tools:
-            print(f"    wire={tool.get('name')!s:>3}  name={tool.get('description', '')}  "
-                  f"kind={tool.get('kind', '?')} unit={tool.get('unit', '?')} "
-                  f"min={tool.get('min', '?')} max={tool.get('max', '?')}  desc={tool.get('desc', '')}")
+            print(f"    wire={tool.get('name', '?')!s:>3}  {metadata_text(tool, cli.failures)}")
         if len(tools) != len(CAPS):
             cli.failures.append(f"tools/list 条目数 {len(tools)} != {len(CAPS)}")
 

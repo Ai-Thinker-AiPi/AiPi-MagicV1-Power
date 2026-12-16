@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "axk/comm/axk_ddcp_plugin.h"
+#include "axk_power_ddcp_caps.h"
 
 static unsigned int s_fail;
 static char s_resp[1200];
@@ -22,41 +23,17 @@ static int32_t cap_mask_like(int16_t in, int16_t *out)
     return AXK_OK;
 }
 
-/* 能力表别名/元数据必须与 User/axk_power_ddcp.c 保持一致（8 条上限） */
-static const axk_ddcp_plugin_cap_t caps[8] = {
-    { .plugin_id = 1, .cap_id = 1, .alias = "power.ch1", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH1 5V输出：0=关，1=开", .min = 0, .max = 1,
-      .has_working_current = 1U, .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 2, .alias = "power.ch2", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH2 5V输出：0=关，1=开", .min = 0, .max = 1,
-      .has_working_current = 1U, .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 3, .alias = "power.ch3", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH3 5V输出：0=关，1=开", .min = 0, .max = 1,
-      .has_working_current = 1U, .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 4, .alias = "power.ch4", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH4 5V输出：0=关，1=开", .min = 0, .max = 1,
-      .has_working_current = 1U, .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 5, .alias = "power.ch5", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH5 5V输出：0=关，1=开", .min = 0, .max = 1,
-      .has_working_current = 1U, .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 6, .alias = "power.ch6", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_ACTUATOR, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "CH6 5V输出：0=关，1=开", .min = 0, .max = 1,
-      .has_working_current = 1U, .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 7, .alias = "power.read", .exec = cap_stub,
-      .kind = AXK_DDCP_TOOL_KIND_SENSOR, .has_kind = 1U,
-      .desc = "读遥测索引0-29：电流mA/电压mV/位图", .has_working_current = 1U,
-      .working_current = 20U },
-    { .plugin_id = 1, .cap_id = 8, .alias = "power.mask", .exec = cap_mask_like,
-      .kind = AXK_DDCP_TOOL_KIND_CONTROL, .has_kind = 1U, .has_min = 1U, .has_max = 1U,
-      .unit = "", .desc = "设置六路开关掩码：bit0-5对应CH1-CH6", .min = 0, .max = 63,
-      .has_working_current = 1U, .working_current = 20U },
+/* 与固件共用 User/axk_power_ddcp_caps.h 的同一份元数据；exec 在主机侧替换为 stub。 */
+#define AXK_SELFTEST_CAP_INIT(id, nm, kd, hmin, minv, hmax, maxv, unitv, descv, hwc, wcv, execv) \
+    { .plugin_id = 1, .cap_id = (id), .alias = (nm), \
+      .exec = (((id) == 8U) ? cap_mask_like : cap_stub), .kind = (kd), .has_kind = 1U, \
+      .has_min = (hmin), .has_max = (hmax), .has_working_current = (hwc), \
+      .unit = (unitv), .desc = (descv), .min = (minv), .max = (maxv), .working_current = (wcv) },
+static const axk_ddcp_plugin_cap_t caps[] = {
+    AXK_POWER_DDCP_CAP_LIST(AXK_SELFTEST_CAP_INIT)
 };
+#undef AXK_SELFTEST_CAP_INIT
+#define SELFTEST_CAP_CNT ((uint32_t)(sizeof(caps) / sizeof(caps[0])))
 static int32_t wr(void *ctx, const uint8_t *buf, uint16_t len)
 {
     (void)ctx;
@@ -90,13 +67,13 @@ static void expect(int cond, const char *label)
 int main(void)
 {
     axk_ddcp_plugin_t p;
-    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "power", "0.2.8");
+    int rc = axk_ddcp_plugin_init(&p, caps, SELFTEST_CAP_CNT, wr, NULL, AXK_POWER_DDCP_SERVER_NAME, AXK_POWER_DDCP_SERVER_VER);
     printf("init rc=%d cap_cnt=%u\n\n", rc, (unsigned)p.cap_cnt);
     expect(rc == AXK_OK, "plugin init");
 
     run(&p, "initialize",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"bl618dg\",\"version\":\"0.1.0\"}}}");
-    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.8\"}") != NULL,
+    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.9\"}") != NULL,
            "initialize serverInfo");
     expect(p.initialized == 0U, "handshake not complete until notification");
 

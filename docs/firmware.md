@@ -1,8 +1,8 @@
-# 固件说明（v0.2.8，2026-12-16）
+# 固件说明（v0.2.9，2026-12-16）
 
 > 适用：AiPi-MagicV1 Power 板（CH32V203G6U6，32 KB Flash / 10 KB SRAM）
 > 日志口 USART1 / PA9 / 115200（只发不收）；插件总线 USART2 / PA2-PA3 / 115200 8N1
-> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）；**v0.2.4 DDCP新增同一3s窗口最大/最小电流（read18~29）**；**v0.2.5扫描降为64轮/512样、加命令态中途切换作废、默认不启用单板台架系数、低端连续映射、trace缩短到32B恢复可链接**；**v0.2.8升级DDCP v1.7元数据/分页/working_current=20mA，serverInfo.name=power、显示名power.chN/power.read/power.mask，启用LTO适配Flash**。硬件待确认项见末尾。
+> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）；**v0.2.4 DDCP新增同一3s窗口最大/最小电流（read18~29）**；**v0.2.5扫描降为64轮/512样、加命令态中途切换作废、默认不启用单板台架系数、低端连续映射、trace缩短到32B恢复可链接**；**v0.2.9升级DDCP v1.6.1元数据/分页+分页栈优化、working_current暂定20mA/working_current=20mA，serverInfo.name=power、显示名power.chN/power.read/power.mask，启用LTO适配Flash**。硬件待确认项见末尾。
 
 ## 1. 驱动分层
 
@@ -36,7 +36,7 @@
 2. **芯片硬件校准**：按 WCH 官方 ADC 例程：ADC 使能后先 `ADC_BufferCmd(DISABLE)`，复位校准、启动校准，
    调 `Get_CalibrationValue(ADC1)` 得到芯片偏移补偿，再 `ADC_BufferCmd(ENABLE)` 打开内部缓冲。
    之后每次转换的校准后码 = `clamp(raw + cal)`（raw=0 归0；达到满轨置饱和；官方示例的钳位口径）。
-3. **每路 640 个有效样、交错高速扫描（v0.2.2+，正常读取）**：`AXK_CURRENT_SCAN_ROUNDS=64`、`AXK_CURRENT_SCAN_GROUP=8`；64轮×6路，每路每次访问先在换道后丢弃1次，再连续取8个有效样；每路512样分布在约116ms（每轮6路约1.8ms），不再每250ms只突发8.6ms。启动零点校准和外部ADC仍用256次批量；`axk_power_adc_read_trimmed()` 的可选去极值实验默认0（正式绝不去极值，实测会低估脉冲负载）。
+3. **每路 512 个有效样、交错高速扫描（v0.2.5+，正常读取）**：`AXK_CURRENT_SCAN_ROUNDS=64`、`AXK_CURRENT_SCAN_GROUP=8`；64轮×6路，每路每次访问先在换道后丢弃1次，再连续取8个有效样；每路512样分布在约116ms（每轮6路约1.8ms），不再每250ms只突发8.6ms。启动零点校准和外部ADC仍用256次批量；`axk_power_adc_read_trimmed()` 的可选去极值实验默认0（正式绝不去极值，实测会低估脉冲负载）。
 4. **Q16 定点保留小数**：`mean_q16 = round(sum×65536/count)`，count=保留样本数（默认256），不先取整成 mV/ADC码。
    `Vout_uV = round(code_q16 × VREF_mV × 1000 / (4096 × 65536))`
    `I_uA = round(Vout_uV × 1000 / (Rshunt_mΩ × Gain))`
@@ -48,11 +48,11 @@
 6. **饱和/不新鲜**：正满轨（校正码4095）置 `overrange_mask` bit0~5（外部ADC为bit6）；DDCP读饱和电流/外部ADC
    返回 `-32005`，不把3.3 V钳位值当真实电流。遥测快照有 `age`；超过 `AXK_CURRENT_SNAPSHOT_STALE_MS=750 ms`
    也返回 `-32005`。
-7. **每通道线性校准（v0.2.3，v0.2.5改为仅台架编译开关）**：只有CMake `-DAXK_POWER_BENCH_CALIBRATION=ON` 才编入本板系数，默认OFF为恒等；µA换算后、mA四舍五入前，仅对扫描期间快照为ON的通道校准；0~14mA按(0,0)到(raw_knee,cal_knee)连续线性、14mA以上用拟合直线（`ua += round(ua*gain_ppm/1e6)+offset_uA`），避免2mA跳变。系数见`User/axk_power_current.c`的`s_axk_cur_cal[]`（仅BENCH_CALIBRATION=ON）：CH1 `(-3110,-4)`、CH2 `(-2235,+776)`、CH3 `(-4024,+3305)`、CH4 `(-2227,-1478)`、CH5 `(-231,+378)`、CH6 `(+686,-1321)`（单位ppm/µA）。来源：2026-12-15本板恒流14/40/200/1500mA四点最小二乘；仅代表当前板卡，14mA以下/1500mA以上为外推，2mA以下故意归零避免正截距误报。
+7. **每通道线性校准（v0.2.3，v0.2.5改为仅台架编译开关）**：只有CMake `-DAXK_POWER_BENCH_CALIBRATION=ON` 才编入本板系数，默认OFF为恒等；µA换算后、mA四舍五入前，仅对扫描期间快照为ON且`ua>0`的通道校准；默认OFF不应用本板校准。台架ON时0~14mA按(0,0)到(raw_knee,cal_knee)连续线性、14mA以上用拟合直线（`ua += round(ua*gain_ppm/1e6)+offset_uA`），不是2mA以下归零；最终只把非正µA归零并四舍五入到整数mA（极小正值可取整为0mA）。系数见`User/axk_power_current.c`的`s_axk_cur_cal[]`（仅BENCH_CALIBRATION=ON）：CH1 `(-3110,-4)`、CH2 `(-2235,+776)`、CH3 `(-4024,+3305)`、CH4 `(-2227,-1478)`、CH5 `(-231,+378)`、CH6 `(+686,-1321)`（单位ppm/µA）。来源：2026-12-15本板恒流14/40/200/1500mA四点最小二乘；仅代表当前板卡，14~1500mA为标定精度声明区间；范围外为外推，不作精度承诺。
 8. **3 s滑动平均（v0.2.1）**：每路保留最近12个有效快照mA的环形FIFO（`AXK_CURRENT_AVG_WINDOW=12`，uint16历史），
    `ma_avg[ch]=窗口内算术平均（四舍五入）`；12≈250ms×12≈3s，对齐标准功耗仪的平均窗口。启动/重新校准后按已有样本平均，
    12个快照后窗口充满；饱和样本不计入、保留上一有效均值。DDCP `read 12~17` 返回 CH1~CH6 的 ma_avg；**v0.2.4 同一窗口另计算 `ma_max/ma_min`：read18~23=CH1~CH6窗口最大mA，read24~29=CH1~CH6窗口最小mA**（扫描历史仅12点，统计用O(12)遍历，不缓存额外原始样）；
-   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约180 B。
+   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约180 B。v0.2.9新增DDCP元数据单一来源`User/axk_power_ddcp_caps.h`（X-macro），working_current=20mA当前仅产品要求的暂定占位，不是实测典型值。
 9. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制整个 `axk_power_current_t`（v0.2.1为68 B）、
    递增 `g_axk_telemetry_cnt` 并记 tick；DDCP/console 只经 `axk_power_current_get_snapshot()` 读副本，
    不会再读到 memcpy 半途的混合数据。
@@ -86,7 +86,7 @@
 
 - tick **200 Hz**；heap **4608 B**（heap_4；静态核算约360 B，v0.2.1实测 `heap=368 min=368 bytes`）；
   `.stack` 链接脚本固定 **1536 B**（与 ISR 共用）。FreeRTOS IDLE_HOOK=1、TIMERS=0。
-- **RAM 当前构建（v0.2.8默认）**：`.data 156 + .bss 8212 + .stack 1536 = 9904 /10240 = 96.7%`（余336 B）。
+- **RAM 当前构建（v0.2.9默认）**：`.data 156 + .bss 8212 + .stack 1536 = 9904 /10240 = 96.7%`（余336 B）。
   **Flash `.bin 30276 /32768=92.4%`**（余2492 B，LTO）。console余188B RAM、trace余176B、两者同开余28B（仅短时调试）。默认关闭 console/trace。
 - 看门狗 IWDG：LSI 标称40 kHz /64 × reload1250 →标称2 s；两任务存活位在临界区更新，均到齐才由状态任务喂；
   连续8次采样失败不再喂狗。LSI/温度容差实际超时需实测，当前日志 printf 路径<数百ms，仍应留余量。
@@ -98,12 +98,12 @@
 
 - USART2 RX：RXNE 中断逐字节组行、双缓冲交换；`AXK_POWER_DDCP_IDLE_MS=20 ms` 半行超时后丢到下一个换行。
 - USART2 TX：**768 B 环形队列 + TXE 中断**，`axk_ddcp_line_write_frame()` 对正文+换行一次性预留入队；
-  回调不再阻塞等 TC。`tools/list` 应答379 B入队后立即返回继续收下一帧；队列满返回 `AXK_ERR_BUSY`（丢该应答，
+  回调不再阻塞等 TC。`tools/list` 当前分页应答最长496 B+换行入队后立即返回继续收下一帧；队列满返回 `AXK_ERR_BUSY`（丢该应答，
   插件计 errors，host 超时重试）；不拆半帧/不挤掉换行。严格一问一答最稳；洪泛流水线超过队列仍会丢响应。
 - 正式构建 `AXK_CONSOLE_ENABLE=0`，非 `{` 行静默丢弃；台架构建 `-DAXK_POWER_BENCH_CONSOLE=ON` 才启用 ASCII
   `help/stat/ch/mask/adc/cal` 并会回 ASCII（**不可用于正式交付**）。`-DAXK_POWER_DEBUG_TRACE=ON` 只在USART1
-  打最近一收一发（80B截断）；默认不编译这些RAM缓存。
-- 8 条能力、只读索引 6~17（12~17为3s平均电流）、健康位、事件、错误码和报文大小见 **[ddcp-integration.md](ddcp-integration.md)**。
+  打最近一收一发（32B截断）；默认不编译这些RAM缓存。
+- 8 条能力、只读索引 0~29（0~5瞬时、6~11状态、12~17均值、18~23最大、24~29最小）、健康位、事件、错误码和报文大小见 **[ddcp-integration.md](ddcp-integration.md)**。
 
 ## 4. 日志与台架命令
 

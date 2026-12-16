@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-16｜固件 `0.2.8`｜协议子模块 `third_party/ddcp` **v1.7.0**（`84fba1c`，工具元数据+分页+serverInfo解析+working_current）
+> 2026-12-16｜固件 `0.2.9`｜协议子模块 `third_party/ddcp` **v1.6.1+stackfix**（分支`fix/plugin-tools-stack-scratch`，`48b7210`；基于v1.6.1，含分页scratch栈优化）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,11 +14,11 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.8"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.9"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-### 1.1 v1.6/v1.7工具元数据（Power v0.2.8）
+### 1.1 v1.6/v1.6.1工具元数据（Power v0.2.9）
 
-`initialize.result.serverInfo.name` = **power**、version = **0.2.8**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+`initialize.result.serverInfo.name` = **power**、version = **0.2.9**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
 
 ```json
 {"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}
@@ -30,7 +30,7 @@
 |1.7|power.read|sensor|未知（混合量纲）|未知|读遥测索引0-29：电流mA/电压mV/位图|
 |1.8|power.mask|control|空串|0..63|设置六路开关掩码：bit0-5对应CH1-CH6|
 
-元数据使8条工具超过一行512 B，v1.6插件自动按行宽分页（3条/3条/2条，496/496/345 B）。新主控必须按`nextCursor`翻完3页；**当前v1.5.2旧主控本地固件不会翻页，只会注册第一页3条**（实测日志`ready:3 caps`），需主控负责人升级其DDCP消费端；本仓不改主控。
+元数据使8条工具超过一行512 B，v1.6+插件自动按行宽分页（3条/3条/2条，496/496/345 B）。新主控必须按`nextCursor`翻完3页；**当前现场日志为`ready=1 caps=8`（主控已升级支持游标）**。旧v1.5.2主控不会翻页、只注册第一页3条的`ready:3 caps`是历史兼容现象，不再是当前状态；若再现请先核对主控DDCP版本/游标消费端。本仓不改主控。
 
 **异步 TX 队列**：固件应答在 `pwr_bus` 里解析、组装后原子入 768 B TX 环形队列，由 TXE 中断发送后立即返回继续收。
 因此入站无需等 33 ms 应答发完；但 TX 队列满（如主机洪泛大应答）该应答会被丢弃并计 errors，不会返回错误码；
@@ -44,9 +44,9 @@
 | 1.7 | `power.read` | 0–29，>29→-32002 | 对应读数 | 只读；不触发ADC，不改变输出 |
 | 1.8 | `power.mask` | 目标6位掩码 0–63，>63→-32002 | 应用后命令态掩码 | 一次设六路；**这是写能力，不能当读用** |
 
-（表内为v1.6/v1.7元数据的显示名；协议`name`/事件`params.name`仍是`1.x`主键。）
+（表内为v1.6.1元数据的显示名；协议`name`/事件`params.name`仍是`1.x`主键。）
 
-v1.7新增可选 `working_current`：Power全部8条能力统一声明 **20 mA**（`has_working_current=1, working_current=20`）。它只表示声明的典型工作电流，DDCP不据此测量/判定故障。
+v1.6.1新增可选 `working_current`：Power全部8条能力当前按产品要求统一**暂定占位**为 **20 mA**（`has_working_current=1, working_current=20`）。仓库没有配套实测/口径/容差依据，不能当作已核实的典型值或主控健康阈值；DDCP只透传、不测量/判定故障。待产品确认口径后按能力修订；未知应省略字段(`has=0`)，确知为0才可写`has=1,working_current=0`。
 
 ### 2.1 只读复用索引（1.7 read）
 

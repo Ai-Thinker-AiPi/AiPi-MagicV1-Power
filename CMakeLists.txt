@@ -138,6 +138,9 @@ option(AXK_POWER_DEBUG_TRACE "启用 USART1 的最近一收一发 32 B trace" OF
 option(AXK_POWER_BENCH_CALIBRATION "启用仅本测试板有效的四点台架校准系数（通用发布必须OFF）" OFF)
 
 add_executable("${TARGET_ARTIFACT}" ${SRC_FILES})
+# DDCP v1.6.1+ 分页栈scratch上限：Power最多每页3条，避免在任务栈上放完整 tools[8](784 B)；
+# 剩余行宽不足时插件仍会自动减到2/1条，不改变公开API或线格式。
+target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_DDCP_PLUGIN_PAGE_MAX=3U)
 # 采样批大小/去极值个数（默认在 User/axk_power_adc.h；这里仅允许对比实测时覆盖）
 set(AXK_ADC_SAMPLES "" CACHE STRING "每路ADC批量采样次数（空=头文件默认）")
 set(AXK_ADC_TRIM_DROP "" CACHE STRING "每端去极值个数0/2（空=头文件默认）")
