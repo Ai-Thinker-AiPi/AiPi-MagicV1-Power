@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-16｜固件 `0.2.6`｜协议子模块 `third_party/ddcp` **v1.6.0**（`818142b`，工具元数据+分页+serverInfo解析）
+> 2026-12-16｜固件 `0.2.7`｜协议子模块 `third_party/ddcp` **v1.7.0**（`84fba1c`，工具元数据+分页+serverInfo解析+working_current）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,11 +14,11 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.6"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页433/433/303 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.7"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页433/433/303 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-### 1.1 v1.6工具元数据（Power v0.2.6）
+### 1.1 v1.6/v1.7工具元数据（Power v0.2.7）
 
-`initialize.result.serverInfo.name` = **power**、version = **0.2.6**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+`initialize.result.serverInfo.name` = **power**、version = **0.2.7**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
 
 ```json
 {"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}

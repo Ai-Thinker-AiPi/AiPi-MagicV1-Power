@@ -82,13 +82,13 @@ static void expect(int cond, const char *label)
 int main(void)
 {
     axk_ddcp_plugin_t p;
-    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "power", "0.2.6");
+    int rc = axk_ddcp_plugin_init(&p, caps, 8, wr, NULL, "power", "0.2.7");
     printf("init rc=%d cap_cnt=%u\n\n", rc, (unsigned)p.cap_cnt);
     expect(rc == AXK_OK, "plugin init");
 
     run(&p, "initialize",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"bl618dg\",\"version\":\"0.1.0\"}}}");
-    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.6\"}") != NULL,
+    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.7\"}") != NULL,
            "initialize serverInfo");
     expect(p.initialized == 0U, "handshake not complete until notification");
 
@@ -140,6 +140,7 @@ int main(void)
         expect(pages > 1U, "v1.6 rich metadata is paginated");
         expect(got_cnt == 8U, "all 8 tools collected across pages");
         for (i = 0U; i < got_cnt; i++) {
+            expect(got[i].has_working_current == 0U, "Power tools leave working_current unknown (load-dependent)");
             if (got[i].cap_id == 1U) {
                 expect(strcmp(got[i].name, "power.ch1") == 0, "tool1 real display name power.ch1");
                 expect((got[i].has_kind == 1U) && (got[i].kind == AXK_DDCP_TOOL_KIND_ACTUATOR), "tool1 kind actuator");

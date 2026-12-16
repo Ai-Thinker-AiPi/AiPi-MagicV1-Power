@@ -363,6 +363,8 @@ static int32_t axk_cap_mask(int16_t in, int16_t *out)
  * kind/unit/min/max/desc 都是 v1.6 可选元数据：开关为actuator、0/1无量纲；
  * 读调用是混合量纲的遥测多路复用（电流mA/电压mV/位图），因此kind=sensor但unit/量程保持未知；
  * 掩码为control、0..63无量纲。desc均为UTF-8且<=48字节。
+ * v1.7可选working_current（正常工作电流mA）一律保持未知(has=0)：六路电流取决于外部负载，
+ * 不能把输出负载电流当能力自身工作电流；read/mask本身也无实测功耗数据。0是“已知为0”不是未知。
  */
 static const axk_ddcp_plugin_cap_t s_axk_caps[AXK_DDCP_CAP_CNT] = {
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = 1U, .alias = "power.ch1", .exec = axk_cap_ch1,
