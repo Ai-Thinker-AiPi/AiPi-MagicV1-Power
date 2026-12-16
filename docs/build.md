@@ -2,14 +2,14 @@
 
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（Linux x64 工具链，不在 Windows 原生 shell 跑）
-> 更新：2026-12-15（固件 v0.2.5）
+> 更新：2026-12-16（固件 v0.2.6，DDCP v1.6.0 + LTO）
 
 ## 1. 子模块
 
 | 子模块 | 路径 | 仓库 | 用途 |
 |---|---|---|---|
 | 工具链 | `tools/toolchain` | Ai-Thinker-WCH-Toolchain | xPack GNU RISC-V Embedded GCC 12.5.0（prefix `riscv-none-elf-`） |
-| 协议 | `third_party/ddcp` | AiPi-Magic-DDCP | DDCP v1.5.2，`a03a856`，已接入插件（8 条能力） |
+| 协议 | `third_party/ddcp` | AiPi-Magic-DDCP | DDCP **v1.6.0**，`818142b`，已接入插件（8 条能力+元数据+分页） |
 
 ```bash
 git clone --recurse-submodules git@github.com:Ai-Thinker-AiPi/AiPi-MagicV1-Power.git
@@ -32,7 +32,7 @@ cmake --build build -j
 cmake -B build-bench -G "Unix Makefiles" -DAXK_POWER_BENCH_CONSOLE=ON
 cmake --build build-bench -j
 
-# 仅打开 USART1 的最近一收一发 trace（缓冲从 96 改 80 B×4，省 RAM）
+# 仅打开 USART1 的最近一收一发 trace（v0.2.5起单缓冲32 B×4，省 RAM）
 cmake -B build-trace -G "Unix Makefiles" -DAXK_POWER_DEBUG_TRACE=ON
 cmake --build build-trace -j
 
@@ -41,20 +41,22 @@ cmake --build build-trace -j
 cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWER_BENCH_CALIBRATION=ON
 cmake --build build-booton -j
 ```
-默认与单独选项的构建均验证通过；同时开两个选项也恰好能链接但只余约 56 B RAM，不建议长稳用。
+默认与单独选项的构建均验证通过；v0.2.6下同时开两个选项也可链接但只余约 28 B RAM，不建议长稳用。
 
 可覆盖工具链/ISA（仅用于调试）：
 ```bash
 cmake -B build -G "Unix Makefiles" -DTOOLCHAIN_DIR=/opt/xxx -DTOOLCHAIN_PREFIX=riscv-none-elf-
 cmake -B build -G "Unix Makefiles" -DMARCH=rv32imac_zicsr_zifencei
 ```
+v0.2.6起默认给C编译与链接加 **`-flto`**：DDCP v1.6.0 的结构体/协议元数据使未开启LTO的默认构建超出Flash 544 B；LTO后默认bin 30176 B（余2592 B）。
+
 CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异：`-march=rv32imac_zicsr_zifencei`（xPack 不支持 WCH xw 扩展）、链接脚本 32K Flash/10K RAM、heap 4608 B、CMake 替代 MounRiver。
 
-## 3. 资源占用（2026-12-14 重新构建的默认 ELF，实测自 size）
+## 3. 资源占用（2026-12-16 v0.2.6默认 ELF，实测自 size）
 
 | 项 | 值 |
 |---|---:|
-| Flash `.bin` | **30924 B / 32768 B = 94.4%**，余 1844 B |
+| Flash `.bin` | **30176 B / 32768 B = 92.1%**，余 2592 B |
 | `.data` | 156 B |
 | `.bss`（readelf，不含 `.stack`） | 8212 B |
 | `.stack` | 1536 B（链接脚本 `__stack_size=1536`，与 ISR 共用） |
@@ -69,8 +71,9 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
   v0.2.1（普通256+12点平均）实测空闲水位：`status=106 bus=256 heap=368 min=368 bytes`，即 status 剩106/320字、bus剩256/512字。
   这是空闲负载水位，仍需补最坏路径（tools/list、512 B 最大请求、错误应答、全部 read）压力后复核且留≥25%余量再缩栈；
   旧文档的“空闲608 B/状态384字/总线256字”等是旧构建数据，已废弃。
-- v0.2.5 模型：正常读取每250ms周期64轮×6路×（1丢弃+8有效）≈116ms；加上外部ADC约14ms+打印。日志`I=`为512样快速均值，`A=`为12快照≈3s均值。本板µA校准系数在`s_axk_cur_cal[]`，仅`AXK_POWER_BENCH_CALIBRATION=ON`编入。
-- 可选台架选项成本（v0.2.5实测GNU size）：默认 `30768/156/9748`；console `31888/156/9896`（RAM余188B）；trace缩短为32B后 `31124/156/9908`（RAM余176B）；两者同开 `32244/156/10056`（仅余28B，可链接但只可短时调试）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
+- v0.2.6模型：正常读取每250ms周期64轮×6路×（1丢弃+8有效）≈116ms；加上外部ADC约14ms+打印。日志`I=`为512样快速均值，`A=`为12快照≈3s均值。本板µA校准系数在`s_axk_cur_cal[]`，仅`AXK_POWER_BENCH_CALIBRATION=ON`编入。
+- v0.2.6 DDCP v1.6：`serverInfo.name="power"`,显示名`power.ch1..6`/`power.read`/`power.mask`；8条全字段`tools/list`自动分3页（433/433/303 B），每页带nextCursor；旧v1.5主控只认第一页会只见3条，需主控升级到支持游标的v1.6客户端。
+- v0.2.6实测 size：默认 `30020/156/9748`（bin30176）；console `31212/156/9896`（RAM余188B，bin31368）；trace `30400/156/9908`（RAM余176B，bin30556）；两者同开 `31592/156/10056`（仅余28B，bin31748）；台架标定 `30560/156/9748`（bin30716）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
 - 编译器：CMake 仅 `-Wunused`（未默认 -Wall/-Wextra）；严格手测 `-Wall -Wextra -Wshadow -Wundef` 对 User+DDCP 源码无警告。
   `Get_CalibrationValue` 等库函数会带入 newlib `_close/_fstat/...` 5 条“not implemented”链接警告，是 nano.specs 固有，不是本次代码警告。
 - 命名宏 `AXK_POWER_DDCP_IDLE_MS` 已与第三方 `AXK_DDCP_IDLE_MS` 隔离，不再重定义警告。
@@ -79,7 +82,7 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
 
 ```bash
 bash tools/host_tests/run.sh     # 纯整数 V→I/过采样/tick 断言；gcc -std=c99 -Wall -Wextra -Werror
-bash tools/ddcp_selftest/run.sh  # DDCP v1.5.2 插件应答/错误码断言；能力表别名与固件一致
+bash tools/ddcp_selftest/run.sh  # DDCP v1.6 元数据/分页/错误码断言；别名与固件一致
 ctest --test-dir <ddcp build>    # 上游 ddcp_core/ddcp_plugin 2/2（子模块单独 CMake）
 ```
 selftest 是断言式（FAIL则退出1），不再是只打印；但仍为 host stub 能力，不替代真实固件/上板。

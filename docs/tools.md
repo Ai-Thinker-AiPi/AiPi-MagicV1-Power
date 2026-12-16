@@ -35,6 +35,7 @@ cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWE
 cmake --build build-booton -j
 ```
 
+- v0.2.6默认启用GCC LTO（否则DDCP v1.6会超Flash）；默认bin30176 B，RAM仍余336B。
 - `AXK_POWER_BOOT_ON_MASK`：bit0~bit5 = CH1~CH6；默认 **0（正式上电全关）**。`63` 只用于已接好电源/负载的校准台。
 - **单板台架校准必须显式开启**：`-DAXK_POWER_BENCH_CALIBRATION=ON` 才会编入当前测试板14/40/200/1500mA四点拟合的 `s_axk_cur_cal[]`；通用发布必须保持OFF，换板必须重新标定。
 - 对比实验才用：`-DAXK_ADC_SAMPLES=...`、`-DAXK_ADC_TRIM_DROP=0/2`（默认头文件为256、0；正式禁止去极值，实测会低估脉冲负载）。
@@ -98,7 +99,7 @@ python3 tools/ddcp_client.py --port /dev/ttyUSB0 --timeout 1.0 --enable-ch
 
 **重要安全行为**：即使不加 `--enable-ch`，脚本也会对1.8写 `mask=0`（关闭六路全部输出）。所以在自动导通校准台（`m=3F`）上跑它会把输出关掉；`--enable-ch` 会逐路开/关后再将所有mask写0。需要保持输出时不要直接运行整套脚本，应改用单独报文或先确认负载安全。
 
-`1.7 read` 索引（v0.2.4新增极值，v0.2.5含义不变）：
+`1.7 read`（DDCP显示名`power.read`，协议wire名仍是`1.7`）索引：
 
 | 索引 | 含义 |
 |---:|---|
@@ -114,6 +115,8 @@ python3 tools/ddcp_client.py --port /dev/ttyUSB0 --timeout 1.0 --enable-ch
 | 24~29 | CH1~CH6 **同一3s窗口最小电流**（取12个快照瞬时均值中的最小值） |
 
 所有只读电流项在快照未就绪/陈旧>750ms/该路ADC满轨时返回 `-32005`；索引越界（>29）返回 `-32002`。启动/重新校准后窗口未满时按已有样本计算（最小/最大也仅统计已有有效样本）。
+
+**DDCP v1.6（Power v0.2.6）**：`initialize.serverInfo.name="power"`、version="0.2.6"。`tools/list`每项增加kind/unit/min/max/desc，显示名：`power.ch1..ch6`(actuator,0..1)、`power.read`(sensor，混合量纲故unit/量程未知)、`power.mask`(control,0..63)。全字段响应自动分3页(433/433/303 B)，客户端要带`nextCursor`翻完；脚本已支持。旧v1.5主控不会翻页，只能注册第一页3条。
 
 ## 4. 主机侧测试（不需要板卡）
 
@@ -131,7 +134,7 @@ tools/host_tests/run.sh
 tools/ddcp_selftest/run.sh
 ```
 
-主机gcc编译 `tools/ddcp_selftest/selftest.c` + `third_party/ddcp` 插件源码（无板卡），检查 `initialize`版本0.2.5、能力数8、`tools/list`别名`read 0-29`、握手前不ready、`ping`、未知工具-32601、范围错-32002、静默规则、坏JSON等。当前：**ALL PASS**（requests=9, errors=3, initialized=1, fails=0）。它只验证应答形状，不代表板卡实测；修改能力/版本号后要同步本文件期望。
+主机gcc编译 `tools/ddcp_selftest/selftest.c` + `third_party/ddcp` 插件源码（无板卡），检查 `initialize.serverInfo.name="power"`/version0.2.6、分页`tools/list`收齐8条真实显示名与元数据、握手前不ready、未知工具-32601、范围错-32002、静默规则、坏JSON等。当前：**ALL PASS**（requests=11, errors=3, initialized=1, fails=0）。它只验证应答形状，不代表板卡实测；修改能力/版本号后要同步本文件期望。
 
 ### 4.3 自检/算法结果解读
 
@@ -178,4 +181,4 @@ tools/sync-docs.sh --check
 - `ddcp_client.py` 默认会把1.8 mask写成0而关断六路（见§3警告）。
 - `s_axk_cur_cal[]` 为2026-12-15测试板恒流14/40/200/1500mA四点台架标定，只有 `AXK_POWER_BENCH_CALIBRATION=ON` 才编译进去；默认发布为恒等未标定，有效校准范围约14~1500mA，换板/跨温区需重新标定。v0.2.5 台架固件同时开启 BOOT_ON_MASK=63 与本板校准。呼吸灯动态精度尚未在同一设置下与标准表最终确认。
 - v0.2.5扫描窗口116ms内若通道命令态变化，整帧返回 BUSY并丢弃重测，避免混态快照/误报事件；低端采用0→0、到14mA节点连续的线性段，去除2mA阶跃。
-- `tools/ddcp_selftest/README.md` 已同步到当前v0.2.5期望。
+- `tools/ddcp_selftest/README.md` 已同步到当前v0.2.6期望。

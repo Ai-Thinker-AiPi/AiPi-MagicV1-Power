@@ -7,7 +7,7 @@
 tools/ddcp_selftest/run.sh
 ```
 
-当前期望（Power v0.2.5 / DDCP v1.5.2）：**ALL PASS**，`requests=9 errors=3 initialized=1 fails=0`。
-覆盖版本0.2.5、8条能力、`tools/list`别名`read 0-29`/`mask 0-63`、握手前不ready、initialized静默、ping、未知工具-32601、范围错-32002、外部插件静默、缺参/类型错-32602、坏JSON、未知method等。
+当前期望（Power v0.2.6 / DDCP v1.6.0）：**ALL PASS**，`requests=11 errors=3 initialized=1 fails=0`。
+覆盖`serverInfo.name=power`/version0.2.6、8条能力的真实显示名`power.ch1..6`/`power.read`/`power.mask`与kind/unit/min/max/desc、v1.6三页分页每页≤512B且收齐8条、握手前不ready、initialized静默、ping、未知工具-32601、范围错-32002、外部插件静默、缺参/类型错-32602、坏JSON、未知method等。
 
 修改 `User/axk_power_ddcp.c` 能力表或版本后，同步修改 `selftest.c` 期望再跑。主机自检不替代上板联调与真实DDCP读写；完整工具说明见 `docs/tools.md`。

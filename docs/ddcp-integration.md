@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-15｜固件 `0.2.5`｜协议子模块 `third_party/ddcp` v1.5.2（4a857de→a03a856 仅文档，无C代码差异）
+> 2026-12-16｜固件 `0.2.6`｜协议子模块 `third_party/ddcp` **v1.6.0**（`818142b`，工具元数据+分页+serverInfo解析）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,9 +14,23 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（147 B）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2)`
-→ result.tools[8]（**379 B**）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `result:{value:N}`（45–46 B）
-→ `ping(id=4)` → `result:{}`（36 B）。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.6"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页433/433/303 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+
+### 1.1 v1.6工具元数据（Power v0.2.6）
+
+`initialize.result.serverInfo.name` = **power**、version = **0.2.6**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+
+```json
+{"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}
+```
+
+| cap | 显示名(description→name) | kind | unit | min..max | desc |
+|---|---|---|---|---|---|
+|1.1–1.6|power.ch1…power.ch6|actuator|空串（已知无量纲）|0..1|对应 CH1..CH6 5V输出：0=关，1=开|
+|1.7|power.read|sensor|未知（混合量纲）|未知|读遥测索引0-29：电流mA/电压mV/位图|
+|1.8|power.mask|control|空串|0..63|设置六路开关掩码：bit0-5对应CH1-CH6|
+
+元数据使8条工具超过一行512 B，v1.6插件自动按行宽分页（3条/3条/2条，433/433/303 B）。新主控必须按`nextCursor`翻完3页；**当前v1.5.2旧主控本地固件不会翻页，只会注册第一页3条**（实测日志`ready:3 caps`），需主控负责人升级其DDCP消费端；本仓不改主控。
 
 **异步 TX 队列**：固件应答在 `pwr_bus` 里解析、组装后原子入 768 B TX 环形队列，由 TXE 中断发送后立即返回继续收。
 因此入站无需等 33 ms 应答发完；但 TX 队列满（如主机洪泛大应答）该应答会被丢弃并计 errors，不会返回错误码；
@@ -26,9 +40,11 @@
 
 | cap | alias | 入参 value | 出参 value | 说明 |
 |---|---|---|---|---|
-| 1.1–1.6 | `ch1 on/off`…`ch6 on/off` | 1=开 0=关，其它→-32002 | **软件命令态**6位掩码 | CH1..6 EN：PB7/PB4/PB3/PA10/PA15/PA12 |
-| 1.7 | `read 0-29` | 见下表 | 对应读数 | 只读；不触发ADC，不改变输出 |
-| 1.8 | `mask 0-63` | 目标6位掩码 0–63，>63→-32002 | 应用后命令态掩码 | 一次设六路；**这是写能力，不能当读用** |
+| 1.1–1.6 | `power.ch1`…`power.ch6` | 1=开 0=关，其它→-32002 | **软件命令态**6位掩码 | CH1..6 EN：PB7/PB4/PB3/PA10/PA15/PA12 |
+| 1.7 | `power.read` | 0–29，>29→-32002 | 对应读数 | 只读；不触发ADC，不改变输出 |
+| 1.8 | `power.mask` | 目标6位掩码 0–63，>63→-32002 | 应用后命令态掩码 | 一次设六路；**这是写能力，不能当读用** |
+
+（表内为v1.6元数据的显示名；协议`name`/事件`params.name`仍是`1.x`主键。）
 
 ### 2.1 只读复用索引（1.7 read）
 
@@ -73,7 +89,7 @@
 | 情况 | error.code | 设备侧建议 |
 |---|---|---|
 | 未知工具名（本插件号内） | -32601 | 不重试 |
-| 入参越界(ch值=2、mask=64、read=18) | **-32002** | 修正参数 |
+| 入参越界(ch值=2、mask=64、read>29) | **-32002** | 修正参数 |
 | 校准锁定期间 ch/mask 写入 | **-32003** | 稍后重试/保持安全态（最长校准约52ms） |
 | 驱动未初始化、采样陈旧/未就绪、ADC饱和/写失败 | **-32005** | 报警/查健康(read11)和满轨(read10) |
 | 非法 JSON/参数类型/缺value | -32700/-32602（能取id则回显） | 修报文不重发 |
@@ -86,7 +102,7 @@
   `overrange_mask` 置位并使1.7 read对应项回 -32005，不把3.3 V当有效电流（最大有效读数约3.29 A<饱和）。
 - 换算：`I = (Vout−Vzero)/(Rshunt×G)`，`Rshunt=10 mΩ`、`G=100 V/V`、`VREF=3300 mV`、`ADC满量程4096码`；
   v0.2.5起每路64轮×8有效=512样交错扫描（约116ms窗口、普通算术平均，绝不去极值；32次去极值实测把均值压到5.5mA，已否决）后Q16换算；v0.2.3再加µA域每通道线性校准（14/40/200/1500mA四点）。另维护12个快照(约3s)滑动平均，`read12~17`返回该均值。详见 [firmware.md](firmware.md)。
-- **实测边界**：同负载标准功耗仪3s均值14mA@5V，本固件普通256读数约11.3mA、连续3s原始采样约11.2mA，差约2.7mA；不是256平均或采样漏脉冲（已对比32/256/512和连续采样），必须做硬件/两点校准后再消除。电流值**未经逐板两点标定**，绝对误差不要当计量级。
+- **实测边界**：同负载标准功耗仪3s均值14mA@5V，旧v0.2.1普通256读数约11.3mA、连续3s原始采样约11.2mA；v0.2.2起交错扫描及新标定后动态呼吸灯尚未在同一设置复验。默认发布不做逐板标定（BENCH_CALIBRATION=OFF）；台架标定系数只对当前板有效，绝对误差不要当计量级。
 - 采样节拍：`pwr_status` 每250ms起点一次（`vTaskDelayUntil`），v0.2.5起6路交错快速扫描约116ms + 外部ADC/打印；因此 `read` 是
   **最近一次250ms周期快照**，不是即时触发；快照年龄>750ms返回-32005。低于250ms的瞬态/短路不由软件捕获。
 - 看门狗：双任务存活+IWDG约2s；连续8次采样失败或在复位前不喂狗，硬件复位后所有通道默认关断。
@@ -102,6 +118,6 @@ USART1 250ms日志（115200只发；带宽远低于10%，长trace会额外占）
 - `d`增长、ready=1：会话正常；`errors`增长查JSON/队列满/失败。
 - `r`增长但req不增：分帧丢行，`x`及`read11`健康状态检查；半行超时20ms或超512B会丢整行。
 
-PC客户端（主机，不改固件）：`sudo python3 tools/ddcp_client.py --port /dev/ttyACM0 [--enable-ch]`。
-默认写0安全；`--enable-ch`会真的拉高通道。BL618侧参考 `app/power/axk_power_cli.c`（真实8能力）。
+PC客户端（主机，不改固件）：`python3 tools/ddcp_client.py --port <串口> [--enable-ch]`，已支持v1.6分页并打印真实显示名/kind/unit/min/max/desc。
+默认写0会关断六路；`--enable-ch`会逐路拉高再关。BL618侧旧参考台账仍称v1.5，以主控仓实际DDCP版本为准。
 旧的 `firmware/power/power_plugin.c`（4条旧 `power.*`）已废弃，见主控仓 README 注记，不再作为协议依据。

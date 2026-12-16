@@ -126,7 +126,7 @@ set(SRC_FILES
 set(MARCH "rv32imac_zicsr_zifencei" CACHE STRING "RISC-V ISA string")
 set(MABI  "ilp32"    CACHE STRING "RISC-V ABI")
 
-set(COMMON_FLAGS " -march=${MARCH} -mabi=${MABI} -msmall-data-limit=8 -msave-restore -fmax-errors=20 -Os -fmessage-length=0 -fsigned-char -ffunction-sections -fdata-sections -fno-common -Wunused -g")
+set(COMMON_FLAGS " -march=${MARCH} -mabi=${MABI} -msmall-data-limit=8 -msave-restore -fmax-errors=20 -Os -fmessage-length=0 -fsigned-char -ffunction-sections -fdata-sections -fno-common -Wunused -flto -g")
 
 set(CMAKE_C_FLAGS   "${COMMON_FLAGS} -std=gnu99")
 set(CMAKE_CXX_FLAGS "${COMMON_FLAGS} -std=gnu++11 -fabi-version=0")
@@ -180,7 +180,7 @@ target_include_directories("${TARGET_ARTIFACT}" PRIVATE
 )
 
 set_target_properties("${TARGET_ARTIFACT}" PROPERTIES LINK_FLAGS
-    " -march=${MARCH} -mabi=${MABI} -msmall-data-limit=8 -msave-restore -fmax-errors=20 -Os -fsigned-char -ffunction-sections -fdata-sections -fno-common -Wunused -g -T ${CMAKE_CURRENT_SOURCE_DIR}/Ld/Link.ld -nostartfiles -Xlinker --gc-sections -Wl,-Map,${PROJECT_NAME}.map --specs=nano.specs --specs=nosys.specs")
+    " -march=${MARCH} -mabi=${MABI} -msmall-data-limit=8 -msave-restore -fmax-errors=20 -Os -fsigned-char -ffunction-sections -fdata-sections -fno-common -Wunused -flto -g -T ${CMAKE_CURRENT_SOURCE_DIR}/Ld/Link.ld -nostartfiles -Xlinker --gc-sections -Wl,-Map,${PROJECT_NAME}.map --specs=nano.specs --specs=nosys.specs")
 
 target_link_libraries("${TARGET_ARTIFACT}" )
 

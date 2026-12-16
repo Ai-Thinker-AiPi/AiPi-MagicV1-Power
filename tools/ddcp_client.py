@@ -39,14 +39,14 @@ PLUGIN_ID = 1
 # cap_id -> (方法名, 测试入参)
 # 协议层能力上限 AXK_DDCP_TOOLS_MAX = 8，所以是"六路开关 + 一个复用读 + 掩码"
 CAPS = {
-    1: ("ch1 on/off", 0),
-    2: ("ch2 on/off", 0),
-    3: ("ch3 on/off", 0),
-    4: ("ch4 on/off", 0),
-    5: ("ch5 on/off", 0),
-    6: ("ch6 on/off", 0),
-    7: ("read 0-29", 0),
-    8: ("mask 0-63", 0),
+    1: ("power.ch1", 0),
+    2: ("power.ch2", 0),
+    3: ("power.ch3", 0),
+    4: ("power.ch4", 0),
+    5: ("power.ch5", 0),
+    6: ("power.ch6", 0),
+    7: ("power.read", 0),
+    8: ("power.mask", 0),
 }
 
 # read 的复用索引：0~5 通道电流、6 U13故障、7 外部 ADC、8 负载在位、
@@ -173,13 +173,32 @@ def main() -> int:
         # 2) 握手完成通知（无应答）
         cli.notify("notifications/initialized")
 
-        # 3) 能力枚举
-        print("[2] tools/list")
-        resp = cli.request("tools/list", {})
-        tools = (resp or {}).get("result", {}).get("tools", [])
-        print(f"  工具数 = {len(tools)}")
+        # 3) 能力枚举（v1.6 元数据会把8条分多页：按nextCursor收齐，最多8页）
+        print("[2] tools/list (paginated)")
+        tools = []
+        cursor = None
+        pages = 0
+        while True:
+            params = {} if cursor is None else {"cursor": cursor}
+            resp = cli.request("tools/list", params)
+            result = (resp or {}).get("result", {})
+            page_tools = result.get("tools", [])
+            if not isinstance(page_tools, list):
+                cli.failures.append("tools/list tools 非数组")
+                break
+            tools.extend(page_tools)
+            pages += 1
+            cursor = result.get("nextCursor")
+            if cursor is None or cursor == "":
+                break
+            if (not isinstance(cursor, str)) or len(cursor.encode("utf-8")) > 8 or pages >= 8:
+                cli.failures.append(f"tools/list nextCursor 非法或页数超限: {cursor!r}")
+                break
+        print(f"  工具数 = {len(tools)}（{pages} 页）")
         for tool in tools:
-            print(f"    {tool.get('name'):>5s}  {tool.get('description', '')}")
+            print(f"    wire={tool.get('name')!s:>3}  name={tool.get('description', '')}  "
+                  f"kind={tool.get('kind', '?')} unit={tool.get('unit', '?')} "
+                  f"min={tool.get('min', '?')} max={tool.get('max', '?')}  desc={tool.get('desc', '')}")
         if len(tools) != len(CAPS):
             cli.failures.append(f"tools/list 条目数 {len(tools)} != {len(CAPS)}")
 
@@ -191,7 +210,7 @@ def main() -> int:
         # 5) 逐条能力
         print("[4] tools/call（默认只写 0；加 --enable-ch 才会拉高通道）")
         for cap_id, (name, value) in CAPS.items():
-            if name.startswith("ch") and args.enable_ch:
+            if (cap_id <= 6) and args.enable_ch:
                 call_cap(cli, cap_id, name, 1)
                 time.sleep(0.2)
                 call_cap(cli, cap_id, name, 0)

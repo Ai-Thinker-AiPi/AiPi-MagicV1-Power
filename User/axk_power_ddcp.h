@@ -3,7 +3,7 @@
  * @brief   把 Power 板能力接进 DDCP（MCP server/插件端）：状态映射、事件与健康位
  * @author  Ai-Thinker AiPi
  * @date    2026-12-14
- * @note    协议实现来自 third_party/ddcp v1.5.2（axk_ddcp_plugin），本文件只做能力映射。
+ * @note    协议实现来自 third_party/ddcp v1.6.0（axk_ddcp_plugin），本文件只做能力映射。
  *          plugin_id=1；8 条能力：1.1~1.6 六路开关，1.7 复用读，1.8 掩码写。
  */
 
@@ -13,8 +13,8 @@
 #include "axk_board.h"
 
 #define AXK_DDCP_PLUGIN_ID            1U      /**< 本插件编号 */
-#define AXK_DDCP_SERVER_NAME          "aipi-power"
-#define AXK_DDCP_SERVER_VER           "0.2.5"
+#define AXK_DDCP_SERVER_NAME          "power"
+#define AXK_DDCP_SERVER_VER           "0.2.6"
 /** @brief 是否在 USART1 日志打印最近一收一发（0=正式固件不带 4×97 B trace 缓存） */
 #ifndef AXK_DEBUG_TRACE
 #define AXK_DEBUG_TRACE              0U
