@@ -46,7 +46,7 @@
 
 （表内为v1.6.1元数据的显示名；协议`name`/事件`params.name`仍是`1.x`主键。）
 
-v1.6.1新增可选 `working_current`：Power全部8条能力当前按产品要求统一**暂定占位**为 **20 mA**（`has_working_current=1, working_current=20`）。仓库没有配套实测/口径/容差依据，不能当作已核实的典型值或主控健康阈值；DDCP只透传、不测量/判定故障。待产品确认口径后按能力修订；未知应省略字段(`has=0`)，确知为0才可写`has=1,working_current=0`。
+v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA**（`has_working_current=1, working_current=20`）。该20mA来自用户提供的真实正常工作电流实测数据，是已确认的声明值，不是占位或推测。DDCP只透传该声明、不测量/判定故障；具体测试工况/容差以测试记录为准。未知应省略字段(`has=0`)，确知为0才可写`has=1,working_current=0`。
 
 ### 2.1 只读复用索引（1.7 read）
 

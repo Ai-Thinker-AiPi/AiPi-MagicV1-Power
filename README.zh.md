@@ -87,7 +87,7 @@ cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWE
 
 正式发布的 `AXK_POWER_BENCH_CALIBRATION=OFF`：**不会**编入本板系数；只有针对该特定板的构建才应开启。
 
-当前默认尺寸（v0.2.9 + LTO，2026-12-16 构建）：`.bin 30276 B / 32768 B = 92.4%`；RAM `.data 156 + .bss 9748（GNU size 含 .stack）= 9904 B / 10240 B = 96.7%`（余 336 B）。`readelf` 分段为 `.bss` 8212 + `.stack` 1536 + `.data` 156 = 9904 B。只开 console 余 188 B，只开 32 B trace 余 176 B，两者同开仍可链接但仅余 28 B；这些调试构建只应短时诊断使用。DDCP v1.6.1+stackfix 增加工具元数据、分页与 `working_current`：`serverInfo.name="power"`，显示名 `power.ch1`…`power.ch6`、`power.read`、`power.mask`；Power全部能力当前按产品要求暂定声明`working_current=20` mA（占位值，不是实测典型值，也不得作主控健康阈值）。全字段 `tools/list` 分 3 页（496/496/345 B）。旧 v1.5 客户端不会跟随 `nextCursor`，只能看到第一页3条。 v0.2.9把Power的DDCP分页scratch上限设为3条（原栈上tools[8]=784B），LTO处理帧1008B→512B；实测`[STK]` bus余量由100字恢复到**224字**（43.8%，总512字），heap仍368B。详见 **[docs/build.md](docs/build.md)**。
+当前默认尺寸（v0.2.9 + LTO，2026-12-16 构建）：`.bin 30276 B / 32768 B = 92.4%`；RAM `.data 156 + .bss 9748（GNU size 含 .stack）= 9904 B / 10240 B = 96.7%`（余 336 B）。`readelf` 分段为 `.bss` 8212 + `.stack` 1536 + `.data` 156 = 9904 B。只开 console 余 188 B，只开 32 B trace 余 176 B，两者同开仍可链接但仅余 28 B；这些调试构建只应短时诊断使用。DDCP v1.6.1+stackfix 增加工具元数据、分页与 `working_current`：`serverInfo.name="power"`，显示名 `power.ch1`…`power.ch6`、`power.read`、`power.mask`；Power全部能力按实测工作电流数据声明`working_current=20` mA（用户提供的真实测试数据）。全字段 `tools/list` 分 3 页（496/496/345 B）。旧 v1.5 客户端不会跟随 `nextCursor`，只能看到第一页3条。 v0.2.9把Power的DDCP分页scratch上限设为3条（原栈上tools[8]=784B），LTO处理帧1008B→512B；实测`[STK]` bus余量由100字恢复到**224字**（43.8%，总512字），heap仍368B。详见 **[docs/build.md](docs/build.md)**。
 
 ## 五、验证与烧录
 

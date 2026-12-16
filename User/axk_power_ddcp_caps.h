@@ -15,9 +15,9 @@
 #define AXK_POWER_DDCP_SERVER_VER     "0.2.9"
 
 /**
- * @brief v1.7(编号更正后v1.6.1) working_current 的当前产品暂定值（mA）
- * @note  2026-12-16按需求“就写20mA”统一填入；尚无配套实测/口径/容差依据，
- *        不是已核实的逐能力典型值，不得被主控当作健康判定阈值。后续确认后逐能力修订。
+ * @brief v1.6.1 working_current 的实测工作电流（mA）
+ * @note  20mA为用户提供的真实测试数据（正常工作电流实测值），按该实测值声明，不是占位或推测值。
+ *        DDCP只透传声明；具体测试工况/容差由测试记录决定，协议层不定义阈值。
  */
 #define AXK_POWER_DDCP_WORKING_CURRENT_MA  20U
 

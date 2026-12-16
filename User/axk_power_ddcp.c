@@ -359,7 +359,7 @@ static int32_t axk_cap_mask(int16_t in, int16_t *out)
  * @brief 能力表由共享头 AXK_POWER_DDCP_CAP_LIST 展开，显示名/量程/描述/working_current单一来源
  *
  * alias 是设备端显示名（power.ch1..6/read/mask）；wire协议 name 仍是 "1.1".."1.8"，不可混用。
- * working_current=20mA是当前产品指定的暂定占位，不是实测典型值；详见 axk_power_ddcp_caps.h。
+ * working_current=20mA是用户提供的真实实测工作电流；详见 axk_power_ddcp_caps.h。
  */
 #define AXK_POWER_DDCP_CAP_INIT(id, nm, kd, hmin, minv, hmax, maxv, unitv, descv, hwc, wcv, execv) \
     { .plugin_id = AXK_DDCP_PLUGIN_ID, .cap_id = (id), .alias = (nm), .exec = (execv), \

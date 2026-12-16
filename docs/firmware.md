@@ -2,7 +2,7 @@
 
 > 适用：AiPi-MagicV1 Power 板（CH32V203G6U6，32 KB Flash / 10 KB SRAM）
 > 日志口 USART1 / PA9 / 115200（只发不收）；插件总线 USART2 / PA2-PA3 / 115200 8N1
-> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）；**v0.2.4 DDCP新增同一3s窗口最大/最小电流（read18~29）**；**v0.2.5扫描降为64轮/512样、加命令态中途切换作废、默认不启用单板台架系数、低端连续映射、trace缩短到32B恢复可链接**；**v0.2.9升级DDCP v1.6.1元数据/分页+分页栈优化、working_current暂定20mA/working_current=20mA，serverInfo.name=power、显示名power.chN/power.read/power.mask，启用LTO适配Flash**。硬件待确认项见末尾。
+> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）；**v0.2.4 DDCP新增同一3s窗口最大/最小电流（read18~29）**；**v0.2.5扫描降为64轮/512样、加命令态中途切换作废、默认不启用单板台架系数、低端连续映射、trace缩短到32B恢复可链接**；**v0.2.9升级DDCP v1.6.1元数据/分页+分页栈优化、working_current实测20mA，serverInfo.name=power、显示名power.chN/power.read/power.mask，启用LTO适配Flash**。硬件待确认项见末尾。
 
 ## 1. 驱动分层
 
@@ -52,7 +52,7 @@
 8. **3 s滑动平均（v0.2.1）**：每路保留最近12个有效快照mA的环形FIFO（`AXK_CURRENT_AVG_WINDOW=12`，uint16历史），
    `ma_avg[ch]=窗口内算术平均（四舍五入）`；12≈250ms×12≈3s，对齐标准功耗仪的平均窗口。启动/重新校准后按已有样本平均，
    12个快照后窗口充满；饱和样本不计入、保留上一有效均值。DDCP `read 12~17` 返回 CH1~CH6 的 ma_avg；**v0.2.4 同一窗口另计算 `ma_max/ma_min`：read18~23=CH1~CH6窗口最大mA，read24~29=CH1~CH6窗口最小mA**（扫描历史仅12点，统计用O(12)遍历，不缓存额外原始样）；
-   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约180 B。v0.2.9新增DDCP元数据单一来源`User/axk_power_ddcp_caps.h`（X-macro），working_current=20mA当前仅产品要求的暂定占位，不是实测典型值。
+   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约180 B。v0.2.9新增DDCP元数据单一来源`User/axk_power_ddcp_caps.h`（X-macro），working_current=20mA为实测工作电流数据（用户提供真实测试值）。
 9. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制整个 `axk_power_current_t`（v0.2.1为68 B）、
    递增 `g_axk_telemetry_cnt` 并记 tick；DDCP/console 只经 `axk_power_current_get_snapshot()` 读副本，
    不会再读到 memcpy 半途的混合数据。

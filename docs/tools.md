@@ -116,7 +116,7 @@ python3 tools/ddcp_client.py --port /dev/ttyUSB0 --timeout 1.0 --enable-ch
 
 所有只读电流项在快照未就绪/陈旧>750ms/该路ADC满轨时返回 `-32005`；索引越界（>29）返回 `-32002`。启动/重新校准后窗口未满时按已有样本计算（最小/最大也仅统计已有有效样本）。
 
-**DDCP v1.6.1+stackfix（Power v0.2.9）**：`initialize.serverInfo.name="power"`、version="0.2.9"。`tools/list`每项增加kind/unit/min/max/desc，显示名：`power.ch1..ch6`(actuator,0..1)、`power.read`(sensor，混合量纲故unit/量程未知)、`power.mask`(control,0..63)。全字段响应自动分3页(496/496/345 B)，客户端要带`nextCursor`翻完；脚本已支持。旧v1.5主控不会翻页，只能注册第一页3条。 v1.6.1新增可选`working_current`（正常工作电流mA，0..65535）；Power全部8条能力按产品要求**暂定占位**为**20mA**（`has_working_current=1, working_current=20`），暂无实测/口径/容差依据，不得当已核实典型值或主控健康阈值。
+**DDCP v1.6.1+stackfix（Power v0.2.9）**：`initialize.serverInfo.name="power"`、version="0.2.9"。`tools/list`每项增加kind/unit/min/max/desc，显示名：`power.ch1..ch6`(actuator,0..1)、`power.read`(sensor，混合量纲故unit/量程未知)、`power.mask`(control,0..63)。全字段响应自动分3页(496/496/345 B)，客户端要带`nextCursor`翻完；脚本已支持。旧v1.5主控不会翻页，只能注册第一页3条。 v1.6.1新增可选`working_current`（正常工作电流mA，0..65535）；Power全部8条能力声明**20mA**（`has_working_current=1, working_current=20`），该值来自用户提供的真实实测数据；协议只透传，测试工况/容差由测试记录决定。
 
 v0.2.9栈优化：DDCP上游分支`fix/plugin-tools-stack-scratch`提交`48b7210`允许`AXK_DDCP_PLUGIN_PAGE_MAX=3U`限制一页试探的工具数组；Power CMake传入3，LTO处理帧1008→512B，上板bus高水位余量100→**224字/512字=43.8%**，heap仍368B，线格式仍496/496/345三页。
 
