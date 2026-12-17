@@ -2,7 +2,7 @@
 
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（Linux x64 工具链，不在 Windows 原生 shell 跑）
-> 更新：2026-12-16（固件 v0.2.9，DDCP v1.6.1+stackfix + LTO）
+> 更新：2026-12-17（固件 v0.2.10：插拔识别加速；DDCP v1.6.1+stackfix + LTO）
 
 ## 1. 子模块
 
@@ -41,22 +41,22 @@ cmake --build build-trace -j
 cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWER_BENCH_CALIBRATION=ON
 cmake --build build-booton -j
 ```
-默认与单独选项的构建均验证通过；v0.2.9下同时开两个选项也可链接但只余约 28 B RAM，不建议长稳用。
+默认与单独选项的构建均验证通过；v0.2.10下同时开两个选项也可链接但只余约 28 B RAM，不建议长稳用。
 
 可覆盖工具链/ISA（仅用于调试）：
 ```bash
 cmake -B build -G "Unix Makefiles" -DTOOLCHAIN_DIR=/opt/xxx -DTOOLCHAIN_PREFIX=riscv-none-elf-
 cmake -B build -G "Unix Makefiles" -DMARCH=rv32imac_zicsr_zifencei
 ```
-v0.2.9起默认给C编译与链接加 **`-flto`**：DDCP v1.6起结构体/协议元数据增大，v0.2.8关LTO实测超Flash 928 B；LTO后v0.2.9默认bin 30276 B（余2492 B）。
+v0.2.10起默认给C编译与链接加 **`-flto`**：DDCP v1.6起结构体/协议元数据增大，v0.2.8关LTO实测超Flash 928 B；LTO后v0.2.10默认bin 30272 B（余2492 B）。
 
 CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异：`-march=rv32imac_zicsr_zifencei`（xPack 不支持 WCH xw 扩展）、链接脚本 32K Flash/10K RAM、heap 4608 B、CMake 替代 MounRiver。
 
-## 3. 资源占用（2026-12-16 v0.2.9默认 ELF，实测自 size）
+## 3. 资源占用（2026-12-17 v0.2.10默认 ELF，实测自 size）
 
 | 项 | 值 |
 |---|---:|
-| Flash `.bin` | **30276 B / 32768 B = 92.4%**，余 2492 B |
+| Flash `.bin` | **30272 B / 32768 B = 92.4%**，余 2492 B |
 | `.data` | 156 B |
 | `.bss`（readelf，不含 `.stack`） | 8212 B |
 | `.stack` | 1536 B（链接脚本 `__stack_size=1536`，与 ISR 共用） |
@@ -71,10 +71,11 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
   v0.2.1（普通256+12点平均）实测空闲水位：`status=106 bus=256 heap=368 min=368 bytes`，即 status 剩106/320字、bus剩256/512字。
   这是空闲负载水位，仍需补最坏路径（tools/list、512 B 最大请求、错误应答、全部 read）压力后复核且留≥25%余量再缩栈；
   旧文档的“空闲608 B/状态384字/总线256字”等是旧构建数据，已废弃。
-- v0.2.9模型：正常读取每250ms周期64轮×6路×（1丢弃+8有效）≈116ms；加上外部ADC约14ms+打印。日志`I=`为512样快速均值，`A=`为12快照≈3s均值。本板µA校准系数在`s_axk_cur_cal[]`，仅`AXK_POWER_BENCH_CALIBRATION=ON`编入。
+- v0.2.10模型：正常读取每250ms周期64轮×6路×（1丢弃+8有效）≈116ms；加上外部ADC约14ms+打印。日志`I=`为512样快速均值，`A=`为12快照≈3s均值。本板µA校准系数在`s_axk_cur_cal[]`，仅`AXK_POWER_BENCH_CALIBRATION=ON`编入。
 - v0.2.9栈优化：CMake传`AXK_DDCP_PLUGIN_PAGE_MAX=3U`，DDCP `axk_ddcp_plugin_reply_tools()`的栈scratch从`tool_t tools[8]`(784B)变`tools[3]`(294B)，按行宽自适应减页，线格式仍496/496/345B三页。实测LTO `axk_ddcp_plugin_handle`帧 1008→512B；上板 `[STK] status=94 bus=224 heap=368 min=368`（bus余224/512字=43.8%，此前100字/19.5%）。heap不变，静态RAM不变。
-- v0.2.9 DDCP v1.6.1：`serverInfo.name="power"`,显示名`power.ch1..6`/`power.read`/`power.mask`；全部8条能力声明实测`working_current=20`mA；全字段`tools/list`自动分3页（496/496/345 B），每页带nextCursor；旧v1.5主控需升级到支持游标的v1.6+客户端。
-- v0.2.9实测 size：默认 `30120/156/9748`（bin30276）；console `31312/156/9896`（RAM余188B，bin31468）；trace `30500/156/9908`（RAM余176B，bin30656）；两者同开 `31692/156/10056`（仅余28B，bin31848）；台架标定 `30660/156/9748`（bin30816）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
+- v0.2.10插拔识别：`AXK_PLUG_QUIET`8→2，低电流连续2快照≈0.5s清位（原≈2s）；插入仍>7mA即上报，总线任务每5ms服务事件。主控UI侧1s刷新/遥测轮询延迟不属Power固件，由主控仓处理。
+- v0.2.10 DDCP v1.6.1：`serverInfo.name="power"`,显示名`power.ch1..6`/`power.read`/`power.mask`；全部8条能力声明实测`working_current=20`mA；全字段`tools/list`自动分3页（496/496/345 B），每页带nextCursor；旧v1.5主控需升级到支持游标的v1.6+客户端。
+- v0.2.10实测 size：默认 `30116/156/9748`（bin30272）；console `31308/156/9896`（RAM余188B，bin31464）；trace `30496/156/9908`（RAM余176B，bin30652）；两者同开 `31688/156/10056`（仅余28B，bin31844）；台架标定 `30656/156/9748`（bin30812）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
 - 编译器：CMake 仅 `-Wunused`（未默认 -Wall/-Wextra）；严格手测 `-Wall -Wextra -Wshadow -Wundef` 对 User+DDCP 源码无警告。
   `Get_CalibrationValue` 等库函数会带入 newlib `_close/_fstat/...` 5 条“not implemented”链接警告，是 nano.specs 固有，不是本次代码警告。
 - 命名宏 `AXK_POWER_DDCP_IDLE_MS` 已与第三方 `AXK_DDCP_IDLE_MS` 隔离，不再重定义警告。

@@ -35,7 +35,7 @@ over DDCP, and provides a host-testable measurement core. Hardware pinout and ne
 - **Current measurement (`User/axk_power_math.c`):** 12-bit ADC1, nominal VDDA 3300 mV, ADCCLK
   7.5 MHz, sample time **239.5 cycles**. The WCH-recommended sequence is used: internal-buffer
   calibration off, `Get_CalibrationValue` offset compensation, then internal buffer on. The first
-  sample after a channel change is discarded. In v0.2.9 a normal read uses the scheme introduced in v0.2.5: **64 rounds × 6 channels
+  sample after a channel change is discarded. In v0.2.10 a normal read uses the scheme introduced in v0.2.5: **64 rounds × 6 channels
   interleaved, 512 valid samples per channel over about 116 ms** (one discarded sample plus eight
   valid samples per visit), followed by ordinary arithmetic averaging and Q16 conversion. It also
   provides a **12-snapshot / 3 s moving average** (DDCP read indices 12–17) and the **maximum (18–23)
@@ -118,7 +118,7 @@ cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWE
 A release build has `AXK_POWER_BENCH_CALIBRATION=OFF`: the per-board coefficients are **not**
 compiled in. Only a build for that specific board should enable them.
 
-Default size (v0.2.9 with LTO, built 2026-12-16): `.bin 30276 B / 32768 B = 92.4%`; RAM
+Default size (v0.2.10 with LTO, built 2026-12-17): `.bin 30272 B / 32768 B = 92.4%`; RAM
 `.data 156 + .bss 9748 (GNU size includes .stack) = 9904 B / 10240 B = 96.7%` (336 B free).
 With `readelf`, `.bss` 8212 + `.stack` 1536 + `.data` 156 = 9904 B. Console-only leaves 188 B,
 32 B-trace-only leaves 176 B, both together still link with only 28 B free; these debug builds are

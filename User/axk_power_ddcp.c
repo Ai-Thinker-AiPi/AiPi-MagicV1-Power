@@ -508,9 +508,9 @@ void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
  *
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
- * @note  >7 mA 立即置“在位”，<5 mA 连续8次才清“在位”，5~7mA保持；每次边沿写 evt_val/
+ * @note  >7 mA 立即置“在位”，<5 mA 连续2次(约0.5 s)才清“在位”，5~7mA保持；每次边沿写 evt_val/
  *        evt_mask。状态任务只写，总线任务在更高优先级读取/清除；握手前也入队以便补发。
- *        注意：关闭通道会令电流变0，2s 后同样产生“拔出”事件，这表示负载在位而非物理插拔。
+ *        注意：关闭通道会令电流变0，约0.5s 后同样产生“拔出”事件，这表示负载在位而非物理插拔。
  */
 void axk_power_ddcp_poll_plugs(const int32_t *ma)
 {

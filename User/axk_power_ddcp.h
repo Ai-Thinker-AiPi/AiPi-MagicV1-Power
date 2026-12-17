@@ -47,8 +47,8 @@
 /** @brief 有负载接入的判定（mA）：超过即上报；低于 OFF 值才认为断开（滞回防抖） */
 #define AXK_PLUG_ON_MA                7
 #define AXK_PLUG_OFF_MA               5
-/** @brief 拔出判定：连续多少次采样低于 OFF 门限才算拔出（250 ms × 8 = 2 s） */
-#define AXK_PLUG_QUIET                8U
+/** @brief 拔出判定：连续多少次采样低于 OFF 门限才算拔出（250 ms × 2 ≈ 0.5 s；原8次≈2s过慢） */
+#define AXK_PLUG_QUIET                2U
 
 /**
  * @brief 初始化 DDCP 插件并接管插件总线
@@ -72,7 +72,7 @@ int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
  *
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
- * @note 门限带滞回：>7 mA 挂“在位”，<5 mA 连续 8 次（约2 s）挂“拔出”，5~7 mA 保持。
+ * @note 门限带滞回：>7 mA 挂“在位”，<5 mA 连续 2 次（约0.5 s）挂“拔出”，5~7 mA 保持。
  *       “在位”是用电流推断的负载存在，不是物理插入检测；关断通道会使电流归零。
  *       入队不再受 initialized 门控：握手前发生的边沿会保留，握手后由 service 补发。
  */
