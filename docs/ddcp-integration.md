@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-16｜固件 `0.2.10`｜协议子模块 `third_party/ddcp` **v1.6.1+stackfix**（分支`fix/plugin-tools-stack-scratch`，`48b7210`；基于v1.6.1，含分页scratch栈优化）
+> 2026-12-17｜固件 `0.2.11`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,11 +14,11 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.10"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.11"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-### 1.1 v1.6/v1.6.1工具元数据（Power v0.2.10）
+### 1.1 v1.6.x工具元数据（Power v0.2.11）
 
-`initialize.result.serverInfo.name` = **power**、version = **0.2.10**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+`initialize.result.serverInfo.name` = **power**、version = **0.2.11**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
 
 ```json
 {"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}
@@ -44,7 +44,9 @@
 | 1.7 | `power.read` | 0–29，>29→-32002 | 对应读数 | 只读；不触发ADC，不改变输出 |
 | 1.8 | `power.mask` | 目标6位掩码 0–63，>63→-32002 | 应用后命令态掩码 | 一次设六路；**这是写能力，不能当读用** |
 
-（表内为v1.6.1元数据的显示名；协议`name`/事件`params.name`仍是`1.x`主键。）
+（表内为v1.6.x元数据的显示名；协议`name`/事件`params.name`仍是`1.x`主键。）
+
+v1.6.2的`working_current`可为整数mA或字符串`"NC"`（不检测）；Power当前全部声明实测整数20mA，未使用NC。v1.6.3新增插件级`manifest/get`（header/fields两阶段分页，供主控按HA词汇展示）；但Power 32KB Flash余量仅约2.4KB，默认manifest构造代码即溢出136B，加8字段静态manifest约+1.2KB更放不下，故Power编译`AXK_DDCP_PLUGIN_ENABLE_MANIFEST=0`：不提供manifest（回-32601，主控按generic），其余tools元数据/分页不变。
 
 v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA**（`has_working_current=1, working_current=20`）。该20mA来自用户提供的真实正常工作电流实测数据，是已确认的声明值，不是占位或推测。DDCP只透传该声明、不测量/判定故障；具体测试工况/容差以测试记录为准。未知应省略字段(`has=0`)，确知为0才可写`has=1,working_current=0`。
 

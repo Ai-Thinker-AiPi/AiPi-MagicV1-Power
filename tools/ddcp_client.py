@@ -142,7 +142,7 @@ def _text_ok(v: object, max_bytes: int) -> bool:
 
 
 def metadata_text(tool: dict, failures: list[str]) -> str:
-    """按DDCP v1.6.1显示可选元数据；缺键=未知(has=0)，字段非法单独报异常但不丢工具。"""
+    """按DDCP v1.6.3显示可选元数据；缺键=未知(has=0)，NC=不检测，字段非法单独报异常但不丢工具。"""
     wire = str(tool.get("name", "?"))
     parts = [f"name={tool.get('description', '(missing)')!r}"]
     kind = tool.get("kind", None)
@@ -185,12 +185,56 @@ def metadata_text(tool: dict, failures: list[str]) -> str:
     wc = tool.get("working_current", None)
     if wc is None:
         parts.append("working_current=unknown")
+    elif wc == "NC":
+        parts.append("working_current=NC(not checked)")
     elif _is_int(wc) and 0 <= wc <= 65535:
         parts.append(f"working_current={wc}mA")
     else:
         parts.append(f"working_current=INVALID({wc!r})")
         failures.append(f"tool {wire}: invalid working_current {wc!r}")
     return " ".join(parts)
+
+
+def probe_manifest(cli: "Client") -> None:
+    """v1.6.3可选manifest/get：header页→带cursor的fields页；-32601表示插件未提供，属正常generic回退。"""
+    print("[2b] manifest/get (optional)")
+    resp = cli.request("manifest/get", {})
+    if resp is None:
+        return
+    if "error" in resp:
+        code = resp["error"].get("code")
+        if code == -32601:
+            print("  manifest unavailable (-32601) -> generic display")
+        else:
+            print(f"  manifest/get error {code}; host falls back to generic")
+        return
+    result = resp.get("result", {})
+    if not isinstance(result, dict):
+        print("  manifest result invalid -> generic")
+        return
+    print(f"  card={result.get('card', '?')} title={result.get('title', '?')}")
+    cursor = result.get("nextCursor")
+    fields = 0
+    pages = 1
+    while cursor not in (None, ""):
+        if (not isinstance(cursor, str)) or len(cursor.encode("utf-8")) > 8 or pages > 9:
+            cli.failures.append(f"manifest/get nextCursor 非法或页数超限: {cursor!r}")
+            break
+        resp = cli.request("manifest/get", {"cursor": cursor})
+        if resp is None:
+            break
+        if "error" in resp:
+            print(f"  manifest/get error {resp['error'].get('code')}; generic fallback")
+            return
+        result = resp.get("result", {})
+        for f in result.get("fields", []):
+            fields += 1
+            print(f"  field {f.get('key')}: name={f.get('name')!r} platform={f.get('platform')!r} "
+                  f"cap={f.get('cap')} arg={f.get('arg')} unit={f.get('unit_of_measurement')!r} "
+                  f"class={f.get('device_class')!r} scale={f.get('scale', 1)} summary={f.get('summary', True)}")
+        cursor = result.get("nextCursor")
+        pages += 1
+    print(f"  manifest fields={fields} pages={pages}")
 
 
 def call_cap(cli: Client, cap_id: int, name: str, value: int) -> None:
@@ -265,6 +309,8 @@ def main() -> int:
             print(f"    wire={tool.get('name', '?')!s:>3}  {metadata_text(tool, cli.failures)}")
         if len(tools) != len(CAPS):
             cli.failures.append(f"tools/list 条目数 {len(tools)} != {len(CAPS)}")
+
+        probe_manifest(cli)
 
         # 4) 心跳
         print("[3] ping")

@@ -232,7 +232,7 @@ static void axk_print_banner(void)
     uint16_t offset = 0U;
     uint8_t  ch;
 
-    printf("\r\n=== AiPi-MagicV1 Power v0.2.10 ===\r\n");
+    printf("\r\n=== AiPi-MagicV1 Power v0.2.11 ===\r\n");
     printf("SYSCLK : %u Hz (%s)\r\n", (unsigned)SystemCoreClock,
            (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x15" : "HSI 8MHz x15 FALLBACK");
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());

@@ -3,7 +3,7 @@
  * @brief   把 Power 板能力接进 DDCP（MCP server/插件端）：状态映射、事件与健康位
  * @author  Ai-Thinker AiPi
  * @date    2026-12-14
- * @note    协议实现来自 third_party/ddcp v1.6.1+stackfix（axk_ddcp_plugin），本文件只做能力映射。
+ * @note    协议实现来自 third_party/ddcp v1.6.3+local-fixes（axk_ddcp_plugin），本文件只做能力映射。
  *          plugin_id=1；8 条能力：1.1~1.6 六路开关，1.7 复用读，1.8 掩码写。
  */
 

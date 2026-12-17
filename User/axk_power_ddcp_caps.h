@@ -12,10 +12,10 @@
 #define AXK_POWER_DDCP_CAPS_H
 
 #define AXK_POWER_DDCP_SERVER_NAME    "power"
-#define AXK_POWER_DDCP_SERVER_VER     "0.2.10"
+#define AXK_POWER_DDCP_SERVER_VER     "0.2.11"
 
 /**
- * @brief v1.6.1 working_current 的实测工作电流（mA）
+ * @brief v1.6.x working_current 的实测工作电流（mA）
  * @note  20mA为用户提供的真实测试数据（正常工作电流实测值），按该实测值声明，不是占位或推测值。
  *        DDCP只透传声明；具体测试工况/容差由测试记录决定，协议层不定义阈值。
  */

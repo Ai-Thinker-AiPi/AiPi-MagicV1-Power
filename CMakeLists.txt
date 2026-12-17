@@ -141,6 +141,9 @@ add_executable("${TARGET_ARTIFACT}" ${SRC_FILES})
 # DDCP v1.6.1+ 分页栈scratch上限：Power最多每页3条，避免在任务栈上放完整 tools[8](784 B)；
 # 剩余行宽不足时插件仍会自动减到2/1条，不改变公开API或线格式。
 target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_DDCP_PLUGIN_PAGE_MAX=3U)
+# DDCP v1.6.3新增manifest/get通用构造/解析，实测其代码+8字段静态manifest需更多Flash；
+# Power 32KB当前仅余约2.4KB，关闭manifest应答（未知方法-32601，设备按generic），保留tools/元数据/NC能力。
+target_compile_definitions("${TARGET_ARTIFACT}" PRIVATE AXK_DDCP_PLUGIN_ENABLE_MANIFEST=0U)
 # 采样批大小/去极值个数（默认在 User/axk_power_adc.h；这里仅允许对比实测时覆盖）
 set(AXK_ADC_SAMPLES "" CACHE STRING "每路ADC批量采样次数（空=头文件默认）")
 set(AXK_ADC_TRIM_DROP "" CACHE STRING "每端去极值个数0/2（空=头文件默认）")
