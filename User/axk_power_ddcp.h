@@ -12,6 +12,7 @@
 
 #include "axk_board.h"
 #include "axk_power_ddcp_caps.h"
+#include "axk_power_plug.h"
 
 #define AXK_DDCP_PLUGIN_ID            1U      /**< 本插件编号 */
 #define AXK_DDCP_SERVER_NAME          AXK_POWER_DDCP_SERVER_NAME
@@ -44,11 +45,6 @@
 #define AXK_POWER_HEALTH_ADC_OK         0x0010U /**< bit4: 1=ADC 已初始化 */
 #define AXK_POWER_HEALTH_U13_FAULT      0x0020U /**< bit5: 1=VBUS 在位且 U13 FLG 故障 */
 
-/** @brief 有负载接入的判定（mA）：超过即上报；低于 OFF 值才认为断开（滞回防抖） */
-#define AXK_PLUG_ON_MA                7
-#define AXK_PLUG_OFF_MA               5
-/** @brief 拔出判定：连续多少次采样低于 OFF 门限才算拔出（250 ms × 2 ≈ 0.5 s；原8次≈2s过慢） */
-#define AXK_PLUG_QUIET                2U
 
 /**
  * @brief 初始化 DDCP 插件并接管插件总线
@@ -72,9 +68,11 @@ int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
  *
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
- * @note 门限带滞回：>7 mA 挂“在位”，<5 mA 连续 2 次（约0.5 s）挂“拔出”，5~7 mA 保持。
- *       “在位”是用电流推断的负载存在，不是物理插入检测；关断通道会使电流归零。
- *       入队不再受 initialized 门控：握手前发生的边沿会保留，握手后由 service 补发。
+ * @note 门限/连续次数见 axk_power_plug.h：>7mA连续2次确认有载，<5mA连续2次确认无载，
+ *       5~7mA带内保持/未知。read8是“当前已确认在位”的状态，不是事件历史锁存。
+ *       命令ON后的初始化基线静默建立（不产生事件），初始化后的稳定真实变化才回报；
+ *       OFF时read8清0但不报拔出，电流不可观测、不承诺检测OFF期间拔插。
+ *       入队不受 initialized 门控：握手前发生的基线后边沿保留，service补发。
  */
 void axk_power_ddcp_poll_plugs(const int32_t *ma);
 

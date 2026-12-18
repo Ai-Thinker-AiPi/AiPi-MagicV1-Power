@@ -23,15 +23,14 @@
 #include "axk_power_adc.h"
 #include "axk_power_ch.h"
 #include "axk_power_current.h"
+#include "axk_power_plug.h"
 
 /** @brief 能力表项数（协议层兼容上限 AXK_DDCP_TOOLS_MAX=8） */
 #define AXK_DDCP_CAP_CNT    8U
 
 static axk_ddcp_plugin_t s_axk_ddcp_plugin;     /**< 插件实例（仅总线任务访问） */
 
-static volatile uint8_t  s_axk_plugged;         /**< 负载在位位图：状态任务写、总线任务读 */
-static uint8_t           s_axk_plug_quiet[AXK_BOARD_CH_NUM];  /**< 连续低于拔出阈值的次数 */
-static uint8_t           s_axk_plug_suppress;   /**< 主机tools/call刚开机通道：等待首帧加载不计插入(bit0~5) */
+static axk_power_plug_state_t s_axk_plug;       /**< 六路插拔纯状态机：状态任务与总线任务临界区访问 */
 static volatile uint8_t  s_axk_evt_mask;        /**< 待上报事件位图（状态任务写，总线任务清） */
 static volatile int16_t  s_axk_evt_val[AXK_BOARD_CH_NUM];  /**< 待上报事件值 */
 
@@ -99,42 +98,20 @@ static int32_t axk_ddcp_ch_error(int32_t rc)
 }
 
 /**
- * @brief 记一次主机tools/call造成的命令掩码变化，使控制电源不产生插拔误报
+ * @brief 记一次主机tools/call造成的命令掩码变化（只切换状态，不生成插拔事件）
  *
  * @param[in] before 写入前的命令态掩码（bit0~5）
  * @param[in] after  写入后的命令态掩码（bit0~5）
  * @return void
- * @note 仅重置变化通道的去抖计数，**保留在位位图/待发事件不动**（主机控电不能改变
- *       read8，否则主控会把read8上升当新的device inserted）。OFF通道poll跳过；变为ON
- *       且当前并非已上报在位的通道置suppress位：若上电发现已有负载，保持不报且不改变
- *       read8；连续低电流确认无载后撤销抑制，之后真正物理插入恢复上报。仅DDCP写回调
- *       调用，内部自动开机/标定路径不走这里。
+ * @note 变OFF位：read8对应位立即静默清0，状态OFF；变ON位：read8清0并进入INIT，后续
+ *       稳定电流快照静默建立PRESENT/ABSENT基线，不产生插入/拔出通知（避免主控控电误当
+ *       热插拔）。同值重写不改变状态。只由DDCP tools/call成功写回调调用；自动boot-on
+ *       在poll首次看到命令ON时也按同一INIT规则处理。
  */
 static void axk_ddcp_note_host_mask_change(uint8_t before, uint8_t after)
 {
-    uint8_t changed;
-    uint8_t on_bits;
-    uint8_t ch;
-    uint8_t bit;
-
-    before &= 0x3FU;
-    after &= 0x3FU;
-    changed = (uint8_t)(before ^ after);
-    if (changed == 0U) {
-        return;
-    }
-    on_bits = (uint8_t)(after & (uint8_t)~before);
     taskENTER_CRITICAL();
-    for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
-        bit = (uint8_t)(1U << ch);
-        if ((changed & bit) != 0U) {
-            s_axk_plug_quiet[ch] = 0U;
-        }
-    }
-    /* 只抑制“本来未上报在位、由主机开机后首次看到负载”的通道；已在位通道保持原状态，
-     * 主机OFF/ON全周期read8位不变，主控不会把控制电源误当热插拔。 */
-    s_axk_plug_suppress = (uint8_t)((s_axk_plug_suppress & (uint8_t)~changed) |
-                                    (on_bits & (uint8_t)~s_axk_plugged));
+    axk_power_plug_apply_mask(&s_axk_plug, before, after);
     taskEXIT_CRITICAL();
 }
 
@@ -556,78 +533,31 @@ void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
 }
 
 /**
- * @brief 检测负载在位边沿并挂起事件（只对主机已开出/自动上电的通道判在位）
+ * @brief 推进六路负载在位状态机并把基线后稳定边沿挂为待发事件
  *
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
- * @note  >7 mA 立即置“在位”，<5 mA 连续2次(约0.5 s)才清“在位”，5~7mA保持。命令OFF的通道
- *        不据此报插入/拔出：主机tools/call控电全程保留原在位位图/待发事件（read8不变，
- *        主控UI不会把控电当新device inserted）；OFF通道跳过检测；原未在位通道被主机开机时
- *        s_axk_plug_suppress抑制首次插入且不改read8，确认无载后撤销抑制。之后真实物理
- *        插拔恢复上报。
- *        状态任务与总线任务通过临界区共享状态；每次边沿写evt_val/evt_mask，握手前保留补发。
+ * @note 纯状态机见 axk_power_plug.c。命令ON初始化期间静默采纳基线，之后ABSENT/PRESENT
+ *       稳定互转才回报（>7mA连续2次/ <5mA连续2次，5~7mA保持或未知）。OFF不判定、
+ *       read8清0且不报拔出。状态/事件在临界区内更新，state任务写，service任务读取/清。
  */
 void axk_power_ddcp_poll_plugs(const int32_t *ma)
 {
     uint8_t ch;
     uint8_t bit;
-    uint8_t commanded;
+    uint8_t edges;
 
     if (ma == NULL) {
         return;
     }
 
     taskENTER_CRITICAL();
-    commanded = axk_power_ch_get_commanded_mask() & 0x3FU;
+    edges = axk_power_plug_poll(&s_axk_plug, ma, axk_power_ch_get_commanded_mask());
     for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
         bit = (uint8_t)(1U << ch);
-
-        if ((commanded & bit) == 0U) {
-            /* 命令关断/主机控电OFF：冻结在位位与待发事件（read8不得变化），不判拔出/插入。 */
-            s_axk_plug_quiet[ch] = 0U;
-            continue;
-        }
-
-        if ((s_axk_plug_suppress & bit) != 0U) {
-            /* 主机刚开一个原未上报在位的通道：若上电即发现负载，read8保持原值不静默置位、
-             * 不报插入；连续低确认无载后撤销抑制，之后真实物理插入照常报。 */
-            if (ma[ch] < (int32_t)AXK_PLUG_OFF_MA) {
-                if (s_axk_plug_quiet[ch] < AXK_PLUG_QUIET) {
-                    s_axk_plug_quiet[ch]++;
-                }
-                if (s_axk_plug_quiet[ch] >= AXK_PLUG_QUIET) {
-                    s_axk_plug_quiet[ch] = 0U;
-                    s_axk_plug_suppress &= (uint8_t)~bit;
-                }
-            } else {
-                s_axk_plug_quiet[ch] = 0U;
-            }
-            continue;
-        }
-
-        if (ma[ch] > (int32_t)AXK_PLUG_ON_MA) {
-            s_axk_plug_quiet[ch] = 0U;
-            if ((s_axk_plugged & bit) == 0U) {
-                s_axk_plugged |= bit;
-                s_axk_evt_val[ch] = 1;
-                s_axk_evt_mask |= bit;
-            }
-        } else if ((s_axk_plugged & bit) != 0U) {
-            if (ma[ch] < (int32_t)AXK_PLUG_OFF_MA) {
-                if (s_axk_plug_quiet[ch] < AXK_PLUG_QUIET) {
-                    s_axk_plug_quiet[ch]++;
-                }
-            } else {
-                s_axk_plug_quiet[ch] = 0U;
-            }
-            if (s_axk_plug_quiet[ch] >= AXK_PLUG_QUIET) {
-                s_axk_plug_quiet[ch] = 0U;
-                s_axk_plugged &= (uint8_t)~bit;
-                s_axk_evt_val[ch] = 0;
-                s_axk_evt_mask |= bit;
-            }
-        } else {
-            s_axk_plug_quiet[ch] = 0U;
+        if ((edges & bit) != 0U) {
+            s_axk_evt_val[ch] = ((s_axk_plug.present_mask & bit) != 0U) ? 1 : 0;
+            s_axk_evt_mask |= bit;
         }
     }
     taskEXIT_CRITICAL();
@@ -684,7 +614,7 @@ uint8_t axk_power_ddcp_plugged(void)
     uint8_t map;
 
     taskENTER_CRITICAL();
-    map = s_axk_plugged;
+    map = axk_power_plug_present_mask(&s_axk_plug);
     taskEXIT_CRITICAL();
 
     return map;
