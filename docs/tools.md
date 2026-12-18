@@ -185,4 +185,4 @@ tools/sync-docs.sh --check
 - v0.2.5扫描窗口116ms内若通道命令态变化，整帧返回 BUSY并丢弃重测，避免混态快照/误报事件；低端采用0→0、到14mA节点连续的线性段，去除2mA阶跃。
 - `tools/ddcp_selftest/README.md` 已同步到当前v0.2.15期望。v0.2.15起selftest与固件共用 `User/axk_power_ddcp_caps.h` X-macro元数据清单，且以`AXK_DDCP_PLUGIN_PAGE_MAX=3U`镜像真实构建；不再手抄8条cap。
 
-- v0.2.15：采用纯状态机`User/axk_power_plug.c/.h`四态（OFF/INIT/ABSENT/PRESENT）。host tools/call成功控电：OFF位只清read8不算拔出；ON位进INIT静默建基线不报插入（连续2个完整快照稳定>7mA或<5mA，5~7mA未知）；boot-on同规则。基线完成后真实稳定拔/插才各报value=0/1并同步read8；read8为当前已确认在位level。OFF/INIT期间物理变化不承诺事件；主控消费端必须不把自身控电的read8正常变化当device inserted/重握手；本地主控HEAD/工作树仍保留该路径，集成待主控修完验证。
+- v0.2.15：采用纯状态机`User/axk_power_plug.c/.h`四态（OFF/INIT/ABSENT/PRESENT）。host tools/call成功控电：OFF位只清read8不算拔出；ON位进INIT静默建基线不报插入（连续2个完整快照稳定>7mA或<5mA，5~7mA未知）；boot-on同规则。基线完成后真实稳定拔/插才各报value=0/1并同步read8；read8为当前已确认在位level。OFF/INIT期间物理变化不承诺事件；主控消费端必须不把自身控电的read8正常变化当device inserted/重握手；本地主控最新HEAD 49e5801（clean）仍保留read8 diff→power_event→inserted/重扫描路径，集成待主控修完验证。

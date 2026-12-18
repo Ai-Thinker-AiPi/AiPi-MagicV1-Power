@@ -105,7 +105,7 @@ static int32_t axk_ddcp_ch_error(int32_t rc)
  * @return void
  * @note 变OFF位：read8对应位立即静默清0，状态OFF；变ON位：read8清0并进入INIT，后续
  *       稳定电流快照静默建立PRESENT/ABSENT基线，不产生插入/拔出通知（避免主控控电误当
- *       热插拔）。同值重写不改变状态。只由DDCP tools/call成功写回调调用；自动boot-on
+ *       热插拔）。同值重写不改变状态。由DDCP tools/call及台架console成功写回调统一调用；自动boot-on
  *       在poll首次看到命令ON时也按同一INIT规则处理。
  */
 void axk_power_ddcp_note_command_change(uint8_t before, uint8_t after)

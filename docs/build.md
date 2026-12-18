@@ -79,7 +79,7 @@ CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异
 - v0.2.12：`AXK_PLUG_QUIET=2`保持；主机通过tools/call写1.1~1.6或1.8时静默处理插拔通知。r1发现该初版还会清/静默置read8，导致主控UI把上电误判device inserted并重握手。
 - v0.2.13（撤回，未烧录）：曾冻结read8/无限suppress；团队评审发现read8非当前真实状态、初始化窗内真实插拔永久漏报、P=1重开延迟假拔出，已否决。
 - v0.2.14初版（未烧录）：四态/宿主测试首版；复审发现INIT高低计数混用、旧pending事件跨host控电未失效、poll误用实时mask等问题，未签收。
-- v0.2.15：修复INIT高/低方向分别清零计数并补交替测试（宿主51 checks）；命令变化清changed位pending；cur新增commanded_mask与ma同源，poll实时mask不一致整帧丢弃；console成功写也走统一note。采用四态OFF/INIT/ABSENT/PRESENT：控电OFF静默清read8不报拔出，ON进INIT静默建基线不报插入；boot-on同规则；BASE后>7/<5各连续2拍才报边沿；5~7mA保持/未知；read8为当前已确认在位level，不是锁存。**主控本地仍见read8 diff→power_event/device inserted路径，端到端集成阻断待主控消费端改动核验。**
+- v0.2.15：修复INIT高/低方向分别清零计数并补交替测试（宿主51 checks）；命令变化清changed位pending；cur新增commanded_mask与ma同源，poll实时mask不一致整帧丢弃；console成功写也走统一note。采用四态OFF/INIT/ABSENT/PRESENT：控电OFF静默清read8不报拔出，ON进INIT静默建基线不报插入；boot-on同规则；BASE后>7/<5各连续2拍才报边沿；5~7mA保持/未知；read8为当前已确认在位level，不是锁存。**主控最新HEAD 49e5801（clean）仍见read8 diff→power_event/device inserted路径，端到端集成阻断待主控消费端改动核验。**
 - v0.2.15实测 size：默认 `30608/156/9764`（bin30764）；console `31836/156/9912`（RAM余172B，bin31992）；trace `30988/156/9924`（RAM余160B，bin31144）；两者同开 `32216/156/10072`（仅余12B，bin32372）；台架标定 `31144/156/9764`（bin31300）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
 - 编译器：CMake 仅 `-Wunused`（未默认 -Wall/-Wextra）；严格手测 `-Wall -Wextra -Wshadow -Wundef` 对 User+DDCP 源码无警告。
   `Get_CalibrationValue` 等库函数会带入 newlib `_close/_fstat/...` 5 条“not implemented”链接警告，是 nano.specs 固有，不是本次代码警告。

@@ -85,7 +85,7 @@ v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":0}}  // 负载不在位
 ```
 `>7 mA`（高）和 `<5 mA`（低）均需**连续2个同向完整快照**（250ms×2≈0.5s）；5~7mA保持/未知，不凭带内值发边沿。
-**主机控电不产生虚假插拔事件**（v0.2.15，需求评审后的“当前已确认在位”四态）：`axk_power_plug.c/.h`状态OFF/INIT/ABSENT/PRESENT。主机成功写1.1~1.6/1.8：OFF位进OFF、静默清read8且丢弃旧待发事件（OFF/清0都不是拔出）；ON位进INIT、read8清0，连续2个同向稳定>7/<5快照静默建立PRESENT/ABSENT基线（方向切换先清零；带内保持未知），不产生notifications/event。初始化完成后PRESENT连续2拍<5→value0、ABSENT连续2拍>7→value1；read8同步为当前已确认在位level。自动boot-on同INIT；OFF/INIT期间变化不承诺事件。主控消费端必须不把自身控电的read8 level变化当device inserted/重握手；截至本机HEAD a19ba42及未提交修改仍见read8 diff→power_event/inserted路径，此项待主控真正修改并验证。
+**主机控电不产生虚假插拔事件**（v0.2.15，需求评审后的“当前已确认在位”四态）：`axk_power_plug.c/.h`状态OFF/INIT/ABSENT/PRESENT。主机成功写1.1~1.6/1.8：OFF位进OFF、静默清read8且丢弃旧待发事件（OFF/清0都不是拔出）；ON位进INIT、read8清0，连续2个同向稳定>7/<5快照静默建立PRESENT/ABSENT基线（方向切换先清零；带内保持未知），不产生notifications/event。初始化完成后PRESENT连续2拍<5→value0、ABSENT连续2拍>7→value1；read8同步为当前已确认在位level。自动boot-on同INIT；OFF/INIT期间变化不承诺事件。主控消费端必须不把自身控电的read8 level变化当device inserted/重握手；截至本机主控最新HEAD 49e5801（clean）仍见read8 diff→power_event→device inserted/重扫描路径，此项待主控真正修改并实板验证。
 <7 mA轻载/无源不保证；它是导通时电流推断，不是物理连接传感器。事件一帧82 B；每通道挂起覆盖最新带内值，总线每5ms一条。快照250ms/次、扫描约116ms；host控电旧pending已在mask变化时失效，防跨控电补发。
 
 ## 3. 错误约定（v1.3.0起业务错误区间）
