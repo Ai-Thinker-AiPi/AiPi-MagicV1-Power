@@ -104,10 +104,11 @@ static int32_t axk_ddcp_ch_error(int32_t rc)
  * @param[in] before 写入前的命令态掩码（bit0~5）
  * @param[in] after  写入后的命令态掩码（bit0~5）
  * @return void
- * @note 变更位立即静默清在位/待发事件/去抖计数；关断后poll不判在位。变为ON的通道置
- *       suppress位：后续首个完整快照若电流已>ON门限，只静默置位不报“接入”；若连续
- *       低电流确认无载则清除suppress，之后真正物理插拔仍按原门限上报。仅DDCP写回调调用，
- *       内部自动开机/标定路径不走这里，避免把正常上电误当主机控电。
+ * @note 仅重置变化通道的去抖计数，**保留在位位图/待发事件不动**（主机控电不能改变
+ *       read8，否则主控会把read8上升当新的device inserted）。OFF通道poll跳过；变为ON
+ *       且当前并非已上报在位的通道置suppress位：若上电发现已有负载，保持不报且不改变
+ *       read8；连续低电流确认无载后撤销抑制，之后真正物理插入恢复上报。仅DDCP写回调
+ *       调用，内部自动开机/标定路径不走这里。
  */
 static void axk_ddcp_note_host_mask_change(uint8_t before, uint8_t after)
 {
@@ -124,15 +125,16 @@ static void axk_ddcp_note_host_mask_change(uint8_t before, uint8_t after)
     }
     on_bits = (uint8_t)(after & (uint8_t)~before);
     taskENTER_CRITICAL();
-    s_axk_plugged &= (uint8_t)~changed;
-    s_axk_evt_mask &= (uint8_t)~changed;
     for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
         bit = (uint8_t)(1U << ch);
         if ((changed & bit) != 0U) {
             s_axk_plug_quiet[ch] = 0U;
         }
     }
-    s_axk_plug_suppress = (uint8_t)(on_bits | (s_axk_plug_suppress & (uint8_t)~changed));
+    /* 只抑制“本来未上报在位、由主机开机后首次看到负载”的通道；已在位通道保持原状态，
+     * 主机OFF/ON全周期read8位不变，主控不会把控制电源误当热插拔。 */
+    s_axk_plug_suppress = (uint8_t)((s_axk_plug_suppress & (uint8_t)~changed) |
+                                    (on_bits & (uint8_t)~s_axk_plugged));
     taskEXIT_CRITICAL();
 }
 
@@ -559,9 +561,10 @@ void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
  * @note  >7 mA 立即置“在位”，<5 mA 连续2次(约0.5 s)才清“在位”，5~7mA保持。命令OFF的通道
- *        不据此报插入/拔出：主机tools/call关断时状态已静默清除；tools/call开机后首帧由
- *        s_axk_plug_suppress抑制插入事件（有载静默置在位，确认空载则撤销抑制，后续真实
- *        插拔恢复上报）。这样主机控制电源不产生插入/拔出事件。
+ *        不据此报插入/拔出：主机tools/call控电全程保留原在位位图/待发事件（read8不变，
+ *        主控UI不会把控电当新device inserted）；OFF通道跳过检测；原未在位通道被主机开机时
+ *        s_axk_plug_suppress抑制首次插入且不改read8，确认无载后撤销抑制。之后真实物理
+ *        插拔恢复上报。
  *        状态任务与总线任务通过临界区共享状态；每次边沿写evt_val/evt_mask，握手前保留补发。
  */
 void axk_power_ddcp_poll_plugs(const int32_t *ma)
@@ -580,21 +583,15 @@ void axk_power_ddcp_poll_plugs(const int32_t *ma)
         bit = (uint8_t)(1U << ch);
 
         if ((commanded & bit) == 0U) {
-            /* 通道由主机/系统关断：不把命令关断或关断期间无电流当作拔出/插入。 */
-            s_axk_plugged &= (uint8_t)~bit;
-            s_axk_evt_mask &= (uint8_t)~bit;
+            /* 命令关断/主机控电OFF：冻结在位位与待发事件（read8不得变化），不判拔出/插入。 */
             s_axk_plug_quiet[ch] = 0U;
-            s_axk_plug_suppress &= (uint8_t)~bit;
             continue;
         }
 
         if ((s_axk_plug_suppress & bit) != 0U) {
-            /* 主机刚开通道：有载静默置位；连续低确认无载后清除抑制，后续物理插拔照常报。 */
-            if (ma[ch] > (int32_t)AXK_PLUG_ON_MA) {
-                s_axk_plug_quiet[ch] = 0U;
-                s_axk_plugged |= bit;
-                s_axk_plug_suppress &= (uint8_t)~bit;
-            } else if (ma[ch] < (int32_t)AXK_PLUG_OFF_MA) {
+            /* 主机刚开一个原未上报在位的通道：若上电即发现负载，read8保持原值不静默置位、
+             * 不报插入；连续低确认无载后撤销抑制，之后真实物理插入照常报。 */
+            if (ma[ch] < (int32_t)AXK_PLUG_OFF_MA) {
                 if (s_axk_plug_quiet[ch] < AXK_PLUG_QUIET) {
                     s_axk_plug_quiet[ch]++;
                 }

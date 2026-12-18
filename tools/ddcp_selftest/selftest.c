@@ -73,7 +73,7 @@ int main(void)
 
     run(&p, "initialize",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"bl618dg\",\"version\":\"0.1.0\"}}}");
-    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.12\"}") != NULL,
+    expect(strstr(s_resp, "\"serverInfo\":{\"name\":\"power\",\"version\":\"0.2.13\"}") != NULL,
            "initialize serverInfo");
     expect(p.initialized == 0U, "handshake not complete until notification");
 

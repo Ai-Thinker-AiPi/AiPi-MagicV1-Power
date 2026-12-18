@@ -20,7 +20,7 @@
 - **六路电流检测：** R22/R26/R28/R30/R32/R34 = **10 mΩ ±1%**（RE1206F1R010），U23–U28 = **INA180A3IDBVR**（固定增益 **100 V/V**，V+ 接 +5 V）；输出经 1 kΩ/100 nF 到 ADC 引脚 PA0/PB1/PA7/PA6/PA5/PA4。
 - **外部 ADC：** PA1 经 R40/R41 1:1 分压，PB0 高有效门控 Q3/Q2；固件等待至少 1 个 RTOS tick（200 Hz 下为 5 ms，满足 2 ms 要求）。
 - **USB 输入 U13：** PB5 由 VBUS 分压自使能，固件把 PB5 当高阻输入读取 **VBUS 在位**，不驱动 EN；PB6 读 U13 FLG（低有效），仅 VBUS 在位时解释为故障。**六路 SY6280 没有故障回读脚。**
-- **电流测量（`User/axk_power_math.c`）：** ADC1 12 位，VDDA 标称 3300 mV，ADCCLK 7.5 MHz，采样时间 **239.5 周期**；按 WCH 官方流程关闭内部缓冲校准、`Get_CalibrationValue` 偏移补偿、校准后打开内部缓冲。换道首样丢弃。v0.2.12 正常读取沿用 **64 轮 × 6 路交错扫描，每路 512 个有效样、分布约 116 ms**（每次换道丢弃 1 次 + 连续 8 个有效样），普通算术平均后 Q16 换算；另提供最近 **12 个快照的 3 s 滑动平均**（DDCP 只读索引 12–17）以及**同一 3 s 窗口的最大值（18–23）和最小值（24–29）**。本板四点台架校准系数（`s_axk_cur_cal[]`）**只在 `AXK_POWER_BENCH_CALIBRATION=ON` 时编译**，默认发布只使用标称规格书公式。启动零漂校准与外部 ADC 仍用原 256 次批量读取。
+- **电流测量（`User/axk_power_math.c`）：** ADC1 12 位，VDDA 标称 3300 mV，ADCCLK 7.5 MHz，采样时间 **239.5 周期**；按 WCH 官方流程关闭内部缓冲校准、`Get_CalibrationValue` 偏移补偿、校准后打开内部缓冲。换道首样丢弃。v0.2.13 正常读取沿用 **64 轮 × 6 路交错扫描，每路 512 个有效样、分布约 116 ms**（每次换道丢弃 1 次 + 连续 8 个有效样），普通算术平均后 Q16 换算；另提供最近 **12 个快照的 3 s 滑动平均**（DDCP 只读索引 12–17）以及**同一 3 s 窗口的最大值（18–23）和最小值（24–29）**。本板四点台架校准系数（`s_axk_cur_cal[]`）**只在 `AXK_POWER_BENCH_CALIBRATION=ON` 时编译**，默认发布只使用标称规格书公式。启动零漂校准与外部 ADC 仍用原 256 次批量读取。
   `Vout = ADC 码 × VREF / 4096`，`I = (Vout − Vzero) / (Rshunt × Gain)`。
   标称 10 mΩ × 100 = 1 V/A，故放大器输出 1 µV 对应 1 µA；固件按 µA 计算后再四舍五入为 mA。**整数 mV 不再直接当 mA。**
 - **满轨：** ADC 正满轨（码 4095，输出约 ≥3.30 V）单列在 `overrange_mask`，不当作有效电流；host 读饱和电流通道或外部 ADC 时返回 `-32005`。
@@ -87,7 +87,7 @@ cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWE
 
 正式发布的 `AXK_POWER_BENCH_CALIBRATION=OFF`：**不会**编入本板系数；只有针对该特定板的构建才应开启。
 
-当前默认尺寸（v0.2.12 + LTO，2026-12-17 构建）：`.bin 30616 B / 32768 B = 93.4%`；RAM `.data 156 + .bss 9756（GNU size 含 .stack）= 9912 B / 10240 B = 96.8%`（余 328 B）。`readelf` 分段为 `.bss` 8220 + `.stack` 1536 + `.data` 156 = 9912 B。只开 console 余 180 B，只开 32 B trace 余 168 B，两者同开仍可链接但仅余 20 B；这些调试构建只应短时诊断使用。DDCP v1.6.3+local-fixes 增加工具元数据、分页与 `working_current`（v1.6.3 的manifest/get因代码+静态manifest超出32KB Flash，在Power上关闭，主机使用generic显示）：`serverInfo.name="power"`，显示名 `power.ch1`…`power.ch6`、`power.read`、`power.mask`；Power全部能力按实测工作电流数据声明`working_current=20` mA（用户提供的真实测试数据）。全字段 `tools/list` 分 3 页（496/496/345 B）。旧 v1.5 客户端不会跟随 `nextCursor`，只能看到第一页3条。 v0.2.12把Power的DDCP分页scratch上限设为3条（原栈上tools[8]=784B），LTO处理帧1008B→512B；实测`[STK]` bus余量由100字恢复到**224字**（43.8%，总512字），heap仍368B。详见 **[docs/build.md](docs/build.md)**。
+当前默认尺寸（v0.2.13 + LTO，2026-12-17 构建）：`.bin 30616 B / 32768 B = 93.4%`；RAM `.data 156 + .bss 9756（GNU size 含 .stack）= 9912 B / 10240 B = 96.8%`（余 328 B）。`readelf` 分段为 `.bss` 8220 + `.stack` 1536 + `.data` 156 = 9912 B。只开 console 余 180 B，只开 32 B trace 余 168 B，两者同开仍可链接但仅余 20 B；这些调试构建只应短时诊断使用。DDCP v1.6.3+local-fixes 增加工具元数据、分页与 `working_current`（v1.6.3 的manifest/get因代码+静态manifest超出32KB Flash，在Power上关闭，主机使用generic显示）：`serverInfo.name="power"`，显示名 `power.ch1`…`power.ch6`、`power.read`、`power.mask`；Power全部能力按实测工作电流数据声明`working_current=20` mA（用户提供的真实测试数据）。全字段 `tools/list` 分 3 页（496/496/345 B）。旧 v1.5 客户端不会跟随 `nextCursor`，只能看到第一页3条。 v0.2.13把Power的DDCP分页scratch上限设为3条（原栈上tools[8]=784B），LTO处理帧1008B→512B；实测`[STK]` bus余量由100字恢复到**224字**（43.8%，总512字），heap仍368B。详见 **[docs/build.md](docs/build.md)**。
 
 ## 五、验证与烧录
 
