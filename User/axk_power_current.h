@@ -45,6 +45,7 @@ typedef struct {
     uint16_t exp_mv;                    /**< 外部 ADC 引脚电压（mV） */
     uint16_t exp_input_mv;              /**< 外部输入电压 = 引脚电压 × 2（mV），避免溢出/饱和 */
     uint8_t  overrange_mask;            /**< bit0~5=CH1~CH6 电流 ADC 正满轨，bit6=外部 ADC 满轨 */
+    uint8_t  commanded_mask;            /**< 本快照六路完整扫描对应的命令掩码bit0~5（中途变更整帧作废） */
     uint16_t ma_avg[AXK_CURRENT_CH_NUM]; /**< 最近≤12个快照的3s滑动平均 mA（与标准功耗仪3s平均对齐；起始按已有样本平均） */
     uint16_t ma_max[AXK_CURRENT_CH_NUM]; /**< 同一12快照窗口内的最大值 mA */
     uint16_t ma_min[AXK_CURRENT_CH_NUM]; /**< 同一12快照窗口内的最小值 mA */

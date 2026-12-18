@@ -12,7 +12,7 @@
 #define AXK_POWER_DDCP_CAPS_H
 
 #define AXK_POWER_DDCP_SERVER_NAME    "power"
-#define AXK_POWER_DDCP_SERVER_VER     "0.2.14"
+#define AXK_POWER_DDCP_SERVER_VER     "0.2.15"
 
 /**
  * @brief v1.6.x working_current 的实测工作电流（mA）

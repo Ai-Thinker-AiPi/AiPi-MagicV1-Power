@@ -347,6 +347,7 @@ int32_t axk_power_current_read_all(axk_power_current_t *out)
         return AXK_ERR_BUSY;
     }
 
+    out->commanded_mask = (uint8_t)mask_snapshot;   /* 与六路ma同一完整扫描窗口；未成功不发布 */
     for (ch = 0U; ch < AXK_CURRENT_CH_NUM; ch++) {
         mean_q16 = axk_power_math_mean_q16(scan_sum[ch], scan_count[ch]);
         out->raw[ch] = axk_cur_mean_q16_to_code(mean_q16);

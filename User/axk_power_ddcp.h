@@ -64,9 +64,10 @@ int32_t axk_power_ddcp_init(void);
 int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
 
 /**
- * @brief 检测负载在位边沿并挂起事件（状态任务每次成功采样后调用）
+ * @brief 用与快照同源的命令掩码推进插拔状态机并挂起基线后边沿事件
  *
  * @param[in] *ma 六路电流 mA 数组，不可为空
+ * @param[in] commanded_mask 该快照锁存的命令掩码bit0~5（当前实时值不同则整帧丢弃）
  * @return void
  * @note 门限/连续次数见 axk_power_plug.h：>7mA连续2次确认有载，<5mA连续2次确认无载，
  *       5~7mA带内保持/未知。read8是“当前已确认在位”的状态，不是事件历史锁存。
@@ -74,7 +75,17 @@ int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
  *       OFF时read8清0但不报拔出，电流不可观测、不承诺检测OFF期间拔插。
  *       入队不受 initialized 门控：握手前发生的基线后边沿保留，service补发。
  */
-void axk_power_ddcp_poll_plugs(const int32_t *ma);
+void axk_power_ddcp_poll_plugs(const int32_t *ma, uint8_t commanded_mask);
+
+/**
+ * @brief 主机/台架成功改变命令掩码后的统一记账：静默切状态并丢弃变更位的旧待发事件
+ *
+ * @param[in] before 写入前命令掩码（bit0~5）
+ * @param[in] after  写入后命令掩码（bit0~5）
+ * @return void
+ * @note 仅供成功写命令的调用方调用；同值重写不改状态。
+ */
+void axk_power_ddcp_note_command_change(uint8_t before, uint8_t after);
 
 /**
  * @brief 把挂起的事件发出去（总线任务每轮调用，一条一次，异步入 TX 队列）

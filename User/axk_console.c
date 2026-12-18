@@ -16,6 +16,7 @@
 #include "axk_ddcp_line.h"
 #include "axk_power_ch.h"
 #include "axk_power_current.h"
+#include "axk_power_ddcp.h"
 
 #if (AXK_CONSOLE_ENABLE != 0U)
 
@@ -140,12 +141,16 @@ static void axk_console_set_ch(const char *ch_text, const char *state_text)
     }
 
     {
+        uint8_t before = (uint8_t)axk_power_ch_get_commanded_mask();
+        uint8_t after;
         int32_t rc = axk_power_ch_set((uint8_t)(ch - 1U), (uint8_t)state);
         if (rc != AXK_OK) {
             (void)snprintf(s_axk_out, sizeof(s_axk_out), "ERR ch set rc=%d", (int)rc);
             (void)axk_ddcp_line_write_line(s_axk_out);
             return;
         }
+        after = (uint8_t)axk_power_ch_get_commanded_mask();
+        axk_power_ddcp_note_command_change(before, after);
     }
     (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK ch%u=%u mask=0x%02X", (unsigned)ch, (unsigned)state,
                    (unsigned)axk_power_ch_get_commanded_mask());
@@ -172,12 +177,16 @@ static void axk_console_set_mask(const char *mask_text)
     }
 
     {
+        uint8_t before = (uint8_t)axk_power_ch_get_commanded_mask();
+        uint8_t after;
         int32_t rc = axk_power_ch_set_mask(mask);
         if (rc != AXK_OK) {
             (void)snprintf(s_axk_out, sizeof(s_axk_out), "ERR mask set rc=%d", (int)rc);
             (void)axk_ddcp_line_write_line(s_axk_out);
             return;
         }
+        after = (uint8_t)axk_power_ch_get_commanded_mask();
+        axk_power_ddcp_note_command_change(before, after);
     }
     (void)snprintf(s_axk_out, sizeof(s_axk_out), "OK mask=0x%02X", (unsigned)axk_power_ch_get_commanded_mask());
     (void)axk_ddcp_line_write_line(s_axk_out);

@@ -1,8 +1,8 @@
-# 固件说明（v0.2.14，2026-12-17）
+# 固件说明（v0.2.15，2026-12-17）
 
 > 适用：AiPi-MagicV1 Power 板（CH32V203G6U6，32 KB Flash / 10 KB SRAM）
 > 日志口 USART1 / PA9 / 115200（只发不收）；插件总线 USART2 / PA2-PA3 / 115200 8N1
-> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）；**v0.2.4 DDCP新增同一3s窗口最大/最小电流（read18~29）**；**v0.2.5扫描降为64轮/512样、加命令态中途切换作废、默认不启用单板台架系数、低端连续映射、trace缩短到32B恢复可链接**；**v0.2.9升级DDCP v1.6.1元数据/分页+分页栈优化、working_current实测20mA，serverInfo.name=power、显示名power.chN/power.read/power.mask，启用LTO适配Flash**；**v0.2.10插拔识别加速：拔出连续低电流由8快照≈2s改为2快照≈0.5s**；**v0.2.11同步DDCP v1.6.3（工具/NC/manifest新API；Power因32KB Flash预算关闭manifest应答）**；**v0.2.14主机tools/call控电不产生插拔事件**。硬件待确认项见末尾。
+> v0.2.0 修复评审问题；v0.2.1 加12点/3s滑动平均并否决去极值；**v0.2.2 正常读取改80轮×6路交错扫描（每路640样覆盖约145ms）**；**v0.2.3 加每通道恒流四点系统级线性校准**（`s_axk_cur_cal[]`）；**v0.2.4 DDCP新增同一3s窗口最大/最小电流（read18~29）**；**v0.2.5扫描降为64轮/512样、加命令态中途切换作废、默认不启用单板台架系数、低端连续映射、trace缩短到32B恢复可链接**；**v0.2.9升级DDCP v1.6.1元数据/分页+分页栈优化、working_current实测20mA，serverInfo.name=power、显示名power.chN/power.read/power.mask，启用LTO适配Flash**；**v0.2.10插拔识别加速：拔出连续低电流由8快照≈2s改为2快照≈0.5s**；**v0.2.11同步DDCP v1.6.3（工具/NC/manifest新API；Power因32KB Flash预算关闭manifest应答）**；**v0.2.15主机tools/call控电不产生插拔事件**。硬件待确认项见末尾。
 
 ## 1. 驱动分层
 
@@ -52,7 +52,7 @@
 8. **3 s滑动平均（v0.2.1）**：每路保留最近12个有效快照mA的环形FIFO（`AXK_CURRENT_AVG_WINDOW=12`，uint16历史），
    `ma_avg[ch]=窗口内算术平均（四舍五入）`；12≈250ms×12≈3s，对齐标准功耗仪的平均窗口。启动/重新校准后按已有样本平均，
    12个快照后窗口充满；饱和样本不计入、保留上一有效均值。DDCP `read 12~17` 返回 CH1~CH6 的 ma_avg；**v0.2.4 同一窗口另计算 `ma_max/ma_min`：read18~23=CH1~CH6窗口最大mA，read24~29=CH1~CH6窗口最小mA**（扫描历史仅12点，统计用O(12)遍历，不缓存额外原始样）；
-   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约176 B。v0.2.9新增DDCP元数据单一来源`User/axk_power_ddcp_caps.h`（X-macro），working_current=20mA为实测工作电流数据（用户提供真实测试值）。
+   瞬时动态读数仍由 `read 0~5` 和日志`I=`给出。总历史状态约172 B。v0.2.9新增DDCP元数据单一来源`User/axk_power_ddcp_caps.h`（X-macro），working_current=20mA为实测工作电流数据（用户提供真实测试值）。
 9. **原子快照**：`read_all()` 只写局部变量，成功后 `axk_power_current_publish()` 在临界区复制整个 `axk_power_current_t`（v0.2.1为68 B）、
    递增 `g_axk_telemetry_cnt` 并记 tick；DDCP/console 只经 `axk_power_current_get_snapshot()` 读副本，
    不会再读到 memcpy 半途的混合数据。
@@ -71,9 +71,20 @@
 
 ### 1.3 负载“在位”事件
 
-`poll_plugs()` 用的是电流推断：`I>7 mA` 立即置位，`5~7 mA` 保持滞回态，`I<5 mA` 连续2次（250 ms×2≈0.5 s）清位。
-v0.2.14起主机通过tools/call改变1.1~1.6/1.8命令掩码时，保留read8在位位图与待发事件不变，仅清变化位去抖；OFF通道不判在位且read8保持原值；ON时已上报在位通道保持，原未在位通道用抑制位防止“上电即载”被报插入且read8保持0，连续确认无载才撤销抑制，之后真实物理插拔照常上报。因此主机控电不产生插入/拔出事件或read8翻转，主控UI不会误当热插拔；关断期间无法检测物理插拔。
-更高优先级读/发送；握手前发生的边沿也入队并在握手后补发，成功入队才清 bit。
+采用纯整数四态状态机 `User/axk_power_plug.c/.h`（宿主 `plug_state_test` 51 checks）：
+
+| 状态 | 含义 |
+|---|---|
+| OFF | 命令OFF，电流无观测意义；read8对应位=0（OFF/清0都不报拔出） |
+| INIT | 命令ON后的初始化；连续2个同向有效完整快照静默建立基线，不产生通知 |
+| ABSENT | 已确认无载(read8=0)；之后连续2个>7mA快照→PRESENT并发value=1 |
+| PRESENT | 已确认在位(read8=1)；之后连续2个<5mA快照→ABSENT并发value=0 |
+
+- 门限/连续次数：`>7mA`与`<5mA`均需连续2个同向完整快照；INIT方向切换（低→高/高→低）先清零并重新计，带内5~7mA保持/未知不产生边沿。
+- 主机成功通过 `tools/call 1.1~1.6/1.8` 改命令：变OFF位进入OFF并静默清read8、丢弃该通道旧待发事件；变ON位进入INIT、read8清0并静默建基线，不报插入；自动boot-on同样INIT；同值重写不改状态。
+- read8是“当前供电周期已确认在位”level，不是事件历史锁存：ON初始化稳定后如有载可静默变1；OFF/INIT/未定性带内为0。OFF期间无法检测物理拔插，ON仅静默重建基线，不补发旧状态事件。
+- 初始化完成后的稳定真实边沿才会发 `notifications/event`；每通道挂起事件只保留最新值，总线任务每5ms服务一条；状态更新与命令变化均在临界区，poll只接受与快照同一命令掩码的 `cur.ma`。
+- 主控消费端须按需求评审：不得把自身控电导致的read8 level变化当 `device inserted` 或触发重握手；只有基线后的通知作为新插拔事件提示。Power侧文档不替代主控集成验收。
 
 ## 2. 任务、内存、调度
 
@@ -85,8 +96,8 @@ v0.2.14起主机通过tools/call改变1.1~1.6/1.8命令掩码时，保留read8�
 
 - tick **200 Hz**；heap **4608 B**（heap_4；静态核算约360 B，v0.2.1实测 `heap=368 min=368 bytes`）；
   `.stack` 链接脚本固定 **1536 B**（与 ISR 共用）。FreeRTOS IDLE_HOOK=1、TIMERS=0。
-- **RAM 当前构建（v0.2.14默认）**：`.data 156 + .bss 8224 + .stack 1536 = 9916 /10240 = 96.8%`（余324 B）。
-  **Flash `.bin 30672 /32768=93.6%`**（余2096 B，LTO）。console余176B RAM、trace余164B、两者同开余16B（仅短时调试）。默认关闭 console/trace。
+- **RAM 当前构建（v0.2.15默认）**：`.data 156 + .bss 8228 + .stack 1536 = 9920 /10240 = 96.9%`（余320 B）。
+  **Flash `.bin 30764 /32768=93.9%`**（余2004 B，LTO）。console余172B RAM、trace余160B、两者同开余12B（仅短时调试）。默认关闭 console/trace。
 - 看门狗 IWDG：LSI 标称40 kHz /64 × reload1250 →标称2 s；两任务存活位在临界区更新，均到齐才由状态任务喂；
   连续8次采样失败不再喂狗。LSI/温度容差实际超时需实测，当前日志 printf 路径<数百ms，仍应留余量。
 - 启动：时钟(HSE失败安全回落HSI) →日志 →早期使能IWDG(防WCH校准/启动路径卡死) →通道全关 →ADC硬件校准→零漂校准（带锁）→分帧/DDCP→任务→调度。

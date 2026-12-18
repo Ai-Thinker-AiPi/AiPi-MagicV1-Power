@@ -27,7 +27,8 @@
 /** @brief 六路插拔检测状态（调用方负责临界区/互斥；零初始化+首次poll可自动识别boot-on） */
 typedef struct {
     uint8_t mode[AXK_POWER_PLUG_CH_NUM];    /**< AXK_POWER_PLUG_ST_* */
-    uint8_t quiet[AXK_POWER_PLUG_CH_NUM];   /**< 连续同向有效快照计数（低/高共用，状态决定方向） */
+    uint8_t quiet[AXK_POWER_PLUG_CH_NUM];   /**< 连续同向有效快照计数（INIT按trend判同向） */
+    uint8_t trend[AXK_POWER_PLUG_CH_NUM];   /**< INIT计数方向：0=无，1=高，2=低；反向先清零 */
     uint8_t present_mask;                   /**< 已确认在位位图 bit0~5；直接对应read8 */
 } axk_power_plug_state_t;
 

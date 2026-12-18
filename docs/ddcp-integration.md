@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-18｜固件 `0.2.14`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
+> 2026-12-18｜固件 `0.2.15`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,11 +14,11 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.14"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.15"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-### 1.1 v1.6.x工具元数据（Power v0.2.14）
+### 1.1 v1.6.x工具元数据（Power v0.2.15）
 
-`initialize.result.serverInfo.name` = **power**、version = **0.2.14**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+`initialize.result.serverInfo.name` = **power**、version = **0.2.15**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
 
 ```json
 {"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}
@@ -84,9 +84,9 @@ v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":1}}  // N=CH1..6 负载在位
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":0}}  // 负载不在位
 ```
-`I>7 mA` 在下一次完整快照立即置位（无额外去抖，浪涌可能误触发）；`I<5 mA`连续2次(250ms×2≈0.5 s)清位；5~7 mA保持。
-**主机控电不产生虚假插拔事件**（v0.2.14，按需求评审改为“当前已确认在位”四态）：`axk_power_plug.c`状态机为OFF/INIT/ABSENT/PRESENT。成功写1.1~1.6/1.8：变OFF位静默清read8对应位（OFF不等于物理拔出）；变ON位清read8并进入INIT。INIT期间连续2个>7mA或连续2个<5mA快照静默确定PRESENT/ABSENT基线（5~7mA保持未知），不产生notifications/event；因此主机ON时已带载稳定后read8=1但不报插入，OFF期间/上电初始化期间变化不承诺事件、不补发旧状态。INIT完成后：PRESENT需连续2次<5mA才报value=0并清read8；ABSENT需连续2次>7mA才报value=1并置read8。自动boot-on同样进入INIT静默建立基线。read8是当前供电周期已确认在位level，不是事件历史锁存；主控不得把自身控电引起的read8正常变化当device inserted/重握手（消费端已由主控UI修改处理）。
-<7 mA 轻载/无源设备不触发。它是“负载吸收电流超阈值”的近似，不是物理插拔传感器。事件一帧82 B；每通道挂起覆盖为最新带内值，总线任务每5ms轮询发一条。快照本身每250ms一次、每次需约116ms扫描+外部ADC；插入/拔出事件在快照判定后由更高优先级总线任务尽快入TX队列（不等下一状态周期）。
+`>7 mA`（高）和 `<5 mA`（低）均需**连续2个同向完整快照**（250ms×2≈0.5s）；5~7mA保持/未知，不凭带内值发边沿。
+**主机控电不产生虚假插拔事件**（v0.2.15，需求评审后的“当前已确认在位”四态）：`axk_power_plug.c/.h`状态OFF/INIT/ABSENT/PRESENT。主机成功写1.1~1.6/1.8：OFF位进OFF、静默清read8且丢弃旧待发事件（OFF/清0都不是拔出）；ON位进INIT、read8清0，连续2个同向稳定>7/<5快照静默建立PRESENT/ABSENT基线（方向切换先清零；带内保持未知），不产生notifications/event。初始化完成后PRESENT连续2拍<5→value0、ABSENT连续2拍>7→value1；read8同步为当前已确认在位level。自动boot-on同INIT；OFF/INIT期间变化不承诺事件。主控消费端必须不把自身控电的read8 level变化当device inserted/重握手；截至本机HEAD a19ba42及未提交修改仍见read8 diff→power_event/inserted路径，此项待主控真正修改并验证。
+<7 mA轻载/无源不保证；它是导通时电流推断，不是物理连接传感器。事件一帧82 B；每通道挂起覆盖最新带内值，总线每5ms一条。快照250ms/次、扫描约116ms；host控电旧pending已在mask变化时失效，防跨控电补发。
 
 ## 3. 错误约定（v1.3.0起业务错误区间）
 

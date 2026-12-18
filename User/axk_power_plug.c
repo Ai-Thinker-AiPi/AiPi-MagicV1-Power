@@ -20,6 +20,7 @@ static void axk_power_plug_enter_init(axk_power_plug_state_t *st, uint8_t ch)
 {
     st->mode[ch] = AXK_POWER_PLUG_ST_INIT;
     st->quiet[ch] = 0U;
+    st->trend[ch] = 0U;
     st->present_mask &= (uint8_t)~(1U << ch);
 }
 
@@ -43,6 +44,7 @@ void axk_power_plug_apply_mask(axk_power_plug_state_t *st, uint8_t before, uint8
         } else {
             st->mode[ch] = AXK_POWER_PLUG_ST_OFF;
             st->quiet[ch] = 0U;
+            st->trend[ch] = 0U;
             st->present_mask &= (uint8_t)~(1U << ch);
         }
     }
@@ -66,6 +68,7 @@ uint8_t axk_power_plug_poll(axk_power_plug_state_t *st, const int32_t *ma,
             /* OFF时电流无观测意义：read8=0，不把0当拔出；清计数避免陈旧资格。 */
             st->mode[ch] = AXK_POWER_PLUG_ST_OFF;
             st->quiet[ch] = 0U;
+            st->trend[ch] = 0U;
             st->present_mask &= (uint8_t)~bit;
             continue;
         }
@@ -76,24 +79,35 @@ uint8_t axk_power_plug_poll(axk_power_plug_state_t *st, const int32_t *ma,
 
         if (st->mode[ch] == AXK_POWER_PLUG_ST_INIT) {
             if (ma[ch] > (int32_t)AXK_PLUG_ON_MA) {
+                if (st->trend[ch] != 1U) {
+                    st->trend[ch] = 1U;     /* 高/低方向必须连续同向，反向先清零 */
+                    st->quiet[ch] = 0U;
+                }
                 if (st->quiet[ch] < AXK_PLUG_ON_QUIET) {
                     st->quiet[ch]++;
                 }
                 if (st->quiet[ch] >= AXK_PLUG_ON_QUIET) {
                     st->mode[ch] = AXK_POWER_PLUG_ST_PRESENT;
                     st->quiet[ch] = 0U;
+                    st->trend[ch] = 0U;
                     st->present_mask |= bit;   /* 静默建立基线，不产生事件 */
                 }
             } else if (ma[ch] < (int32_t)AXK_PLUG_OFF_MA) {
+                if (st->trend[ch] != 2U) {
+                    st->trend[ch] = 2U;
+                    st->quiet[ch] = 0U;
+                }
                 if (st->quiet[ch] < AXK_PLUG_QUIET) {
                     st->quiet[ch]++;
                 }
                 if (st->quiet[ch] >= AXK_PLUG_QUIET) {
                     st->mode[ch] = AXK_POWER_PLUG_ST_ABSENT;
-                    st->quiet[ch] = 0U;        /* 同样是静默基线，不产生事件 */
+                    st->quiet[ch] = 0U;
+                    st->trend[ch] = 0U;        /* 同样是静默基线，不产生事件 */
                 }
             } else {
                 st->quiet[ch] = 0U;            /* 5~7mA带内：保持未知，不凭带内值定性 */
+                st->trend[ch] = 0U;
             }
             continue;
         }

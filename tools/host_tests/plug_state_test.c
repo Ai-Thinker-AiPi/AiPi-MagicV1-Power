@@ -129,6 +129,30 @@ int main(void)
     ev = axk_power_plug_poll(&s, mix, m2);
     check(ev == 0U && s.present_mask == m2, "ch2 re-on baseline completes silently high2");
 
+    /* 8b) INIT必须同向连续：低1→高1不能凑成2；方向切换必须从该方向的第1拍重新计。 */
+    memset(&s, 0, sizeof(s));
+    axk_power_plug_apply_mask(&s, 0U, m1);
+    check(poll(&s, 4, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_INIT, "init low1 stays init");
+    check(poll(&s, 10, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_INIT && s.present_mask == 0U,
+          "init low1->high1 must NOT complete present/absent (direction reset)");
+    check(poll(&s, 10, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_PRESENT && s.present_mask == m1,
+          "init low1->high2 establishes present silently");
+    memset(&s, 0, sizeof(s));
+    axk_power_plug_apply_mask(&s, 0U, m1);
+    check(poll(&s, 10, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_INIT, "init high1 stays init");
+    check(poll(&s, 4, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_INIT && s.present_mask == 0U,
+          "init high1->low1 must NOT complete absent/present (direction reset)");
+    check(poll(&s, 4, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_ABSENT && s.present_mask == 0U,
+          "init high1->low2 establishes absent silently");
+    memset(&s, 0, sizeof(s));
+    axk_power_plug_apply_mask(&s, 0U, m1);
+    check(poll(&s, 10, m1) == 0U && poll(&s, 6, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_INIT,
+          "init high1->band resets direction stays unknown");
+    check(poll(&s, 10, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_INIT,
+          "init high1->band->high1 still only one same-direction count");
+    check(poll(&s, 10, m1) == 0U && s.mode[0] == AXK_POWER_PLUG_ST_PRESENT && s.present_mask == m1,
+          "init high2 after band establishes present silently");
+
     /* 9) 极简序列：OFF->ON快速切换不残留抑制，真实拔插仍上报。 */
     memset(&s, 0, sizeof(s));
     check(poll(&s, 10, m1) == 0U && poll(&s, 10, m1) == 0U, "boot present baseline");

@@ -2,7 +2,7 @@
 
 > 目标器：CH32V203G6U6（RV32IMAC，32 KB Flash / 10 KB SRAM）
 > 构建机：WSL2 Ubuntu 20.04 x86_64（Linux x64 工具链，不在 Windows 原生 shell 跑）
-> 更新：2026-12-18（固件 v0.2.14：主机tools/call控电不产生插拔事件；DDCP v1.6.3+local-fixes + LTO）
+> 更新：2026-12-18（固件 v0.2.15：主机tools/call控电不产生插拔事件；DDCP v1.6.3+local-fixes + LTO）
 
 ## 1. 子模块
 
@@ -41,45 +41,46 @@ cmake --build build-trace -j
 cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWER_BENCH_CALIBRATION=ON
 cmake --build build-booton -j
 ```
-默认与单独选项的构建均验证通过；v0.2.14下同时开两个选项也可链接但只余约 28 B RAM，不建议长稳用。
+默认与单独选项的构建均验证通过；v0.2.15下同时开两个选项也可链接但只余约 28 B RAM，不建议长稳用。
 
 可覆盖工具链/ISA（仅用于调试）：
 ```bash
 cmake -B build -G "Unix Makefiles" -DTOOLCHAIN_DIR=/opt/xxx -DTOOLCHAIN_PREFIX=riscv-none-elf-
 cmake -B build -G "Unix Makefiles" -DMARCH=rv32imac_zicsr_zifencei
 ```
-v0.2.9起默认给C编译与链接加 **`-flto`**：DDCP v1.6起结构体/协议元数据增大，v0.2.8关LTO实测超Flash 928 B；LTO后v0.2.14默认bin 30672 B（余2096 B）。
+v0.2.9起默认给C编译与链接加 **`-flto`**：DDCP v1.6起结构体/协议元数据增大，v0.2.8关LTO实测超Flash 928 B；LTO后v0.2.15默认bin 30764 B（余2004 B）。
 
 CMake 自动用 `tools/toolchain/bin` 下的工具链。与上游模板的差异：`-march=rv32imac_zicsr_zifencei`（xPack 不支持 WCH xw 扩展）、链接脚本 32K Flash/10K RAM、heap 4608 B、CMake 替代 MounRiver。
 
-## 3. 资源占用（2026-12-18 v0.2.14默认 ELF，实测自 size）
+## 3. 资源占用（2026-12-18 v0.2.15默认 ELF，实测自 size）
 
 | 项 | 值 |
 |---|---:|
-| Flash `.bin` | **30672 B / 32768 B = 93.6%**，余 2096 B |
+| Flash `.bin` | **30764 B / 32768 B = 93.9%**，余 2004 B |
 | `.data` | 156 B |
-| `.bss`（readelf，不含 `.stack`） | 8224 B |
+| `.bss`（readelf，不含 `.stack`） | 8228 B |
 | `.stack` | 1536 B（链接脚本 `__stack_size=1536`，与 ISR 共用） |
-| **RAM 已用** | **156+8224+1536=9916 /10240 B = 96.8%，余 324 B** |
+| **RAM 已用** | **156+8228+1536=9920 /10240 B = 96.9%，余 320 B** |
 | FreeRTOS heap（`ucHeap`） | 4608 B（heap_4） |
-| 默认 RAM 大对象 | 2×513 B RX 双缓冲、768 B TX 环、568 B `s_axk_ddcp_plugin`(v1.6.3结构568B)、312 B newlib `__sf`、92 B 遥测、约176 B 12点×6路滑动平均状态等 |
+| 默认 RAM 大对象 | 2×513 B RX 双缓冲、768 B TX 环、568 B `s_axk_ddcp_plugin`(v1.6.3结构568B)、312 B newlib `__sf`、92 B 遥测、约172 B 12点×6路滑动平均状态等 |
 
 - 三任务：idle 128 字（`configMINIMAL_STACK_SIZE`）、`pwr_status` 320 字、`pwr_bus` 512 字；
   `configUSE_TIMERS=0`、tick 200 Hz、`AXK_LOW_POWER=1` 空闲 WFI。
-- **动态堆**：静态核算约剩 360 B（ucHeap 对齐损失8 B、heap_4块头16 B；3 TCB×112 B=336 B；三栈块1296+2064+528=3888 B；合计4224 → 4584-4224=360 B）。**2026-12-14 21:29（v0.2.1）上板实测 `heap=368 min=368 bytes`**（与静态推算同量级），没有余量再加新任务/大缓冲。
+- **动态堆**：静态核算约剩 360 B（ucHeap 对齐损失8 B、heap_4块头12 B；3 TCB×112 B=336 B；三栈块1296+2064+528=3888 B；合计4224 → 4584-4224=360 B）。**2026-12-14 21:29（v0.2.1）上板实测 `heap=368 min=368 bytes`**（与静态推算同量级），没有余量再加新任务/大缓冲。
 - `[STK] status=%u bus=%u heap=%u min=%u bytes`（每10 s）：**status/bus 单位是字（高水位余量），heap/min 是字节**。
   v0.2.1（普通256+12点平均）实测空闲水位：`status=106 bus=256 heap=368 min=368 bytes`，即 status 剩106/320字、bus剩256/512字。
   这是空闲负载水位，仍需补最坏路径（tools/list、512 B 最大请求、错误应答、全部 read）压力后复核且留≥25%余量再缩栈；
   旧文档的“空闲608 B/状态384字/总线256字”等是旧构建数据，已废弃。
-- v0.2.14模型：正常读取每250ms周期64轮×6路×（1丢弃+8有效）≈116ms；加上外部ADC约14ms+打印。日志`I=`为512样快速均值，`A=`为12快照≈3s均值。本板µA校准系数在`s_axk_cur_cal[]`，仅`AXK_POWER_BENCH_CALIBRATION=ON`编入。
+- v0.2.15模型：正常读取每250ms周期64轮×6路×（1丢弃+8有效）≈116ms；加上外部ADC约14ms+打印。日志`I=`为512样快速均值，`A=`为12快照≈3s均值。本板µA校准系数在`s_axk_cur_cal[]`，仅`AXK_POWER_BENCH_CALIBRATION=ON`编入。
 - v0.2.9栈优化：CMake传`AXK_DDCP_PLUGIN_PAGE_MAX=3U`，DDCP `axk_ddcp_plugin_reply_tools()`的栈scratch从`tool_t tools[8]`(784B)变`tools[3]`(294B)，按行宽自适应减页，线格式仍496/496/345B三页。实测LTO `axk_ddcp_plugin_handle`帧 1008→512B；上板 `[STK] status=94 bus=224 heap=368 min=368`（bus余224/512字=43.8%，此前100字/19.5%）。heap不变，静态RAM不变。
 - v0.2.10插拔识别：`AXK_PLUG_QUIET`8→2，低电流连续2快照≈0.5s清位（原≈2s）；插入仍>7mA即上报，总线任务每5ms服务事件。主控UI侧1s刷新/遥测轮询延迟不属Power固件，由主控仓处理。
-- v0.2.11：同步DDCP v1.6.3（工具结构/NC语义/manifest/get新API）；由于v1.6.3默认manifest构造代码+8字段1200B数据超出32KB Flash（实测默认链接溢出136B），DDCP插件增加编译开关`AXK_DDCP_PLUGIN_ENABLE_MANIFEST`，Power置0：不编译manifest应答，manifest/get回未知方法-32601，主机按规范退回generic。tools/list元数据/分页/working_current/NC解析仍保留。默认bin30316B；RAM+4B（plugin_t manifest指针）余332B。上游v1.6.3默认manifest=1，其完整ctest须2/2通过。
+- v0.2.11：同步DDCP v1.6.3（工具结构/NC语义/manifest/get新API）；由于v1.6.3默认manifest构造代码+8字段1200B数据超出32KB Flash（实测默认链接溢出136B），DDCP插件增加编译开关`AXK_DDCP_PLUGIN_ENABLE_MANIFEST`，Power置0：不编译manifest应答，manifest/get回未知方法-32601，主机按规范退回generic。tools/list元数据/分页/working_current/NC解析仍保留。默认bin30312B；RAM+4B（plugin_t manifest指针）余332B。上游v1.6.3默认manifest=1，其完整ctest须2/2通过。
 - v0.2.11 DDCP v1.6.3：`serverInfo.name="power"`,显示名`power.ch1..6`/`power.read`/`power.mask`；全部8条能力声明实测`working_current=20`mA；全字段`tools/list`自动分3页（496/496/345 B），每页带nextCursor；旧v1.5主控需升级到支持游标的v1.6+客户端。
 - v0.2.12：`AXK_PLUG_QUIET=2`保持；主机通过tools/call写1.1~1.6或1.8时静默处理插拔通知。r1发现该初版还会清/静默置read8，导致主控UI把上电误判device inserted并重握手。
 - v0.2.13（撤回，未烧录）：曾冻结read8/无限suppress；团队评审发现read8非当前真实状态、初始化窗内真实插拔永久漏报、P=1重开延迟假拔出，已否决。
-- v0.2.14（按需求评审重做）：纯状态机`User/axk_power_plug.c/.h`四态OFF/INIT/ABSENT/PRESENT；成功控电OFF静默清read8不报拔出，ON进INIT静默建基线不报插入，boot-on同规则；INIT与后续检测均>7mA连续2次/ <5mA连续2次，5~7mA保持/未知；基线后真实稳定边沿才报0/1，read8只表示当前已确认在位。补宿主状态机42 checks覆盖控电带载/空载、OFF期间变化、启动delay、滞回、no-op、部分mask、快速OFF→ON、boot-on。
-- v0.2.14实测 size：默认 `30516/156/9760`（bin30672）；console `31712/156/9908`（RAM余176B，bin31868）；trace `30900/156/9920`（RAM余164B，bin31056）；两者同开 `32096/156/10068`（仅余16B，bin32252）；台架标定 `31056/156/9760`（bin31212）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
+- v0.2.14初版（未烧录）：四态/宿主测试首版；复审发现INIT高低计数混用、旧pending事件跨host控电未失效、poll误用实时mask等问题，未签收。
+- v0.2.15：修复INIT高/低方向分别清零计数并补交替测试（宿主51 checks）；命令变化清changed位pending；cur新增commanded_mask与ma同源，poll实时mask不一致整帧丢弃；console成功写也走统一note。采用四态OFF/INIT/ABSENT/PRESENT：控电OFF静默清read8不报拔出，ON进INIT静默建基线不报插入；boot-on同规则；BASE后>7/<5各连续2拍才报边沿；5~7mA保持/未知；read8为当前已确认在位level，不是锁存。**主控本地仍见read8 diff→power_event/device inserted路径，端到端集成阻断待主控消费端改动核验。**
+- v0.2.15实测 size：默认 `30608/156/9764`（bin30764）；console `31836/156/9912`（RAM余172B，bin31992）；trace `30988/156/9924`（RAM余160B，bin31144）；两者同开 `32216/156/10072`（仅余12B，bin32372）；台架标定 `31144/156/9764`（bin31300）。默认发布必须两者OFF且BENCH_CALIBRATION OFF。
 - 编译器：CMake 仅 `-Wunused`（未默认 -Wall/-Wextra）；严格手测 `-Wall -Wextra -Wshadow -Wundef` 对 User+DDCP 源码无警告。
   `Get_CalibrationValue` 等库函数会带入 newlib `_close/_fstat/...` 5 条“not implemented”链接警告，是 nano.specs 固有，不是本次代码警告。
 - 命名宏 `AXK_POWER_DDCP_IDLE_MS` 已与第三方 `AXK_DDCP_IDLE_MS` 隔离，不再重定义警告。

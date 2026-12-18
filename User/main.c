@@ -107,7 +107,7 @@ static void axk_task_status(void *param)
         if (rc == AXK_OK) {
             s_axk_read_fail = 0U;
             axk_power_current_publish(&cur);         /* 临界区发布，读者拿一致副本 */
-            axk_power_ddcp_poll_plugs(cur.ma);
+            axk_power_ddcp_poll_plugs(cur.ma, cur.commanded_mask);
 #if (AXK_PLUG_SELFTEST != 0U)
             if (s_axk_status_cnt == 4U) {
                 (void)axk_power_ch_set(0U, 1U);
@@ -232,7 +232,7 @@ static void axk_print_banner(void)
     uint16_t offset = 0U;
     uint8_t  ch;
 
-    printf("\r\n=== AiPi-MagicV1 Power v0.2.14 ===\r\n");
+    printf("\r\n=== AiPi-MagicV1 Power v0.2.15 ===\r\n");
     printf("SYSCLK : %u Hz (%s)\r\n", (unsigned)SystemCoreClock,
            (axk_clock_get_src() == AXK_CLOCK_SRC_HSE) ? "HSE 8MHz x15" : "HSI 8MHz x15 FALLBACK");
     printf("CHIPID : %08x\r\n", (unsigned)DBGMCU_GetCHIPID());

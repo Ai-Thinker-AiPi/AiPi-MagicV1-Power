@@ -108,10 +108,13 @@ static int32_t axk_ddcp_ch_error(int32_t rc)
  *       热插拔）。同值重写不改变状态。只由DDCP tools/call成功写回调调用；自动boot-on
  *       在poll首次看到命令ON时也按同一INIT规则处理。
  */
-static void axk_ddcp_note_host_mask_change(uint8_t before, uint8_t after)
+void axk_power_ddcp_note_command_change(uint8_t before, uint8_t after)
 {
+    uint8_t changed = (uint8_t)((before ^ after) & 0x3FU);
+
     taskENTER_CRITICAL();
     axk_power_plug_apply_mask(&s_axk_plug, before, after);
+    s_axk_evt_mask &= (uint8_t)~changed;   /* 被控电重置的通道旧pending失效，禁止之后补发 */
     taskEXIT_CRITICAL();
 }
 
@@ -139,7 +142,7 @@ static int32_t axk_ddcp_set_ch(uint8_t idx, int16_t in, int16_t *out)
             return axk_ddcp_ch_error(rc);   /* 校准忙返回 -32003，未初始化/失败 -32005 */
         }
         after = axk_power_ch_get_commanded_mask();
-        axk_ddcp_note_host_mask_change(before, after);
+        axk_power_ddcp_note_command_change(before, after);
         *out = (int16_t)after;
     }
 
@@ -378,7 +381,7 @@ static int32_t axk_cap_mask(int16_t in, int16_t *out)
         return axk_ddcp_ch_error(rc);
     }
     after = axk_power_ch_get_commanded_mask();
-    axk_ddcp_note_host_mask_change(before, after);
+    axk_power_ddcp_note_command_change(before, after);
     *out = (int16_t)after;
 
     return AXK_OK;
@@ -541,7 +544,7 @@ void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
  *       稳定互转才回报（>7mA连续2次/ <5mA连续2次，5~7mA保持或未知）。OFF不判定、
  *       read8清0且不报拔出。状态/事件在临界区内更新，state任务写，service任务读取/清。
  */
-void axk_power_ddcp_poll_plugs(const int32_t *ma)
+void axk_power_ddcp_poll_plugs(const int32_t *ma, uint8_t commanded_mask)
 {
     uint8_t ch;
     uint8_t bit;
@@ -552,7 +555,13 @@ void axk_power_ddcp_poll_plugs(const int32_t *ma)
     }
 
     taskENTER_CRITICAL();
-    edges = axk_power_plug_poll(&s_axk_plug, ma, axk_power_ch_get_commanded_mask());
+    /* cur.ma与cur.commanded_mask同源。若快照后命令又被改写，实时mask不同则整帧丢弃，
+     * 不能让旧命令态的电流样本消耗新INIT的稳定性计数。 */
+    if ((commanded_mask & 0x3FU) != (axk_power_ch_get_commanded_mask() & 0x3FU)) {
+        taskEXIT_CRITICAL();
+        return;
+    }
+    edges = axk_power_plug_poll(&s_axk_plug, ma, commanded_mask);
     for (ch = 0U; ch < AXK_BOARD_CH_NUM; ch++) {
         bit = (uint8_t)(1U << ch);
         if ((edges & bit) != 0U) {
