@@ -1,0 +1,92 @@
+name: Build firmware (debug + release)
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing GitHub Release tag to attach the CI-built hex files to (optional)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: power-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build debug + release hex
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout firmware with toolchain and DDCP submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Show toolchain versions
+        run: |
+          cmake --version | head -n1
+          make --version | head -n1
+          tools/toolchain/bin/riscv-none-elf-gcc --version | head -n1
+          git submodule status --recursive
+
+      # Release/正式配置：关闭台架 ASCII console、debug trace 与单板台架校准；上电全关。
+      - name: Build release (production configuration)
+        run: |
+          cmake -S . -B build-release -G "Unix Makefiles" \
+            -DAXK_POWER_BENCH_CONSOLE=OFF \
+            -DAXK_POWER_DEBUG_TRACE=OFF \
+            -DAXK_POWER_BENCH_CALIBRATION=OFF \
+            -DAXK_POWER_BOOT_ON_MASK=0
+          cmake --build build-release -j"$(nproc)"
+
+      # Debug/仅调试配置：打开台架 ASCII console（USART2）与 USART1 trace；
+      # 仍关闭单板台架校准、上电全关。两调试开关同开仅余约4B RAM，勿作发布固件。
+      - name: Build debug (bench console + USART1 trace)
+        run: |
+          cmake -S . -B build-debug -G "Unix Makefiles" \
+            -DAXK_POWER_BENCH_CONSOLE=ON \
+            -DAXK_POWER_DEBUG_TRACE=ON \
+            -DAXK_POWER_BENCH_CALIBRATION=OFF \
+            -DAXK_POWER_BOOT_ON_MASK=0
+          cmake --build build-debug -j"$(nproc)"
+
+      - name: Collect hex and checksums
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^#define[[:space:]]*AXK_POWER_DDCP_SERVER_VER[[:space:]]*"\([^"]*\)".*/\1/p' User/axk_power_ddcp_caps.h | head -n1)
+          test -n "$ver"
+          echo "FW_VERSION=$ver" >> "$GITHUB_ENV"
+          mkdir -p dist
+          cp build-release/AiPi-MagicV1-Power.hex "dist/AiPi-MagicV1-Power_v${ver}_release.hex"
+          cp build-debug/AiPi-MagicV1-Power.hex "dist/AiPi-MagicV1-Power_v${ver}_debug.hex"
+          (cd dist && sha256sum ./*.hex > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -lh dist
+
+      - name: Upload debug + release hex artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AiPi-MagicV1-Power_v${{ env.FW_VERSION }}_hex
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach hex to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "AiPi-MagicV1 Power $RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" dist/*.hex dist/SHA256SUMS.txt --clobber

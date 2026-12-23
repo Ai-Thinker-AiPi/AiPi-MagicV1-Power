@@ -43,6 +43,19 @@ cmake --build build-booton -j
 ```
 默认与单独选项的构建均验证通过；v0.2.16下同时开两个调试选项仍可链接但只余 4 B RAM，不建议长稳用。
 
+### 2.1 GitHub Actions 自动编译（debug + release hex）
+
+`.github/workflows/build-firmware.yml` 在 push `master`/tag `v*`、pull request 或手动 `workflow_dispatch` 时，用仓库固定的工具链与 DDCP 子模块构建两个配置并上传 `.hex`：
+
+| 配置 | CMake 选项（其余同正式） | 用途 |
+|---|---|---|
+| `release` | `AXK_POWER_BENCH_CONSOLE=OFF`、`AXK_POWER_DEBUG_TRACE=OFF` | 正式发布，console/trace关闭、上电全关、无单板校准系数 |
+| `debug` | `AXK_POWER_BENCH_CONSOLE=ON`、`AXK_POWER_DEBUG_TRACE=ON` | 仅调试：台架ASCII命令台（USART2）+ USART1最近一收一发trace；同开仅余约4B RAM，DDCP的USART2会混入非JSON，禁止正常发布/长稳 |
+
+- 工作流产物：Actions Artifact `AiPi-MagicV1-Power_v<固件版本>_hex`，含 `AiPi-MagicV1-Power_v<版本>_release.hex`、`..._debug.hex`、`SHA256SUMS.txt`。
+- 手动分发已有 Release：`workflow_dispatch` 的 `release_tag` 填已有 tag（如 `v0.1.0`）；push `v*` tag 时自动创建/更新对应 Release并 `--clobber` 上传两份 hex 与校验文件（需workflow `contents: write` 权限，已声明）。
+- 两个配置均强制 `AXK_POWER_BENCH_CALIBRATION=OFF`、`AXK_POWER_BOOT_ON_MASK=0`；工具链/DDCP由 `.gitmodules` 固定提交，CI日志会打印 `riscv-none-elf-gcc --version` 与 `git submodule status --recursive`。
+
 可覆盖工具链/ISA（仅用于调试）：
 ```bash
 cmake -B build -G "Unix Makefiles" -DTOOLCHAIN_DIR=/opt/xxx -DTOOLCHAIN_PREFIX=riscv-none-elf-
