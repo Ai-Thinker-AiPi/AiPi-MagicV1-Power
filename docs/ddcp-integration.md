@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-18｜固件 `0.2.15`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
+> 2026-12-23｜固件 `0.2.16`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,11 +14,11 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.15"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.16"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-### 1.1 v1.6.x工具元数据（Power v0.2.15）
+### 1.1 v1.6.x工具元数据（Power v0.2.16）
 
-`initialize.result.serverInfo.name` = **power**、version = **0.2.15**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+`initialize.result.serverInfo.name` = **power**、version = **0.2.16**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
 
 ```json
 {"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}
@@ -57,7 +57,7 @@ v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA
 | 0–5 | CH1–CH6 负载电流（已校准零漂并物理换算） | int16 mA 四舍五入；快照陈旧/未采样/该路ADC满轨→**-32005**（不当有效电流） |
 | 6 | U13 AP22814 FLG，低有效已反相 | 0=正常或VBUS不在位；1=VBUS在位且U13过流/过温；**只覆盖U13，不覆盖六路** |
 | 7 | 外部ADC输入电压（R40/R41 1:1还原） | int16 mV；未采样/陈旧/外部ADC正满轨→-32005 |
-| 8 | 负载在位位图（电流阈值推断） | bit0..5=CH1..6；需遥测快照有效，否则-32005 |
+| 8 | 负载在位位图（相对基线的电流变化量推断，当前已确认在位level） | bit0..5=CH1..6；需遥测快照有效，否则-32005 |
 | 9 | **软件命令态掩码（只读）** | bit0..5；这是 `pwr mask` 应调用的索引（不是写能力1.8！） |
 | 10 | ADC 正满轨位图 | bit0..5=六路电流，bit6=外部ADC；需快照有效，否则-32005 |
 | 11 | 健康位图 | 见§2.2；无需遥测快照（用于诊断） |
@@ -77,16 +77,20 @@ v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA
 | bit4 | ADC_OK | 1=ADC1 初始化/硬件校准完成 |
 | bit5 | U13_FAULT | 1=VBUS在位且U13 FLG低（故障） |
 
-### 2.3 负载在位事件（不是物理插拔检测）
+### 2.3 负载在位事件（电流变化推断，不是物理插拔检测）
 
-完成后（`notifications/initialized`）才主动发送；握手前发生的边沿也会入队，握手后补发当前状态：
+完成后（`notifications/initialized`）才主动发送；握手前发生的边沿也会入队，握手后补发：
 ```
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":1}}  // N=CH1..6 负载在位
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":0}}  // 负载不在位
 ```
-`>7 mA`（高）和 `<5 mA`（低）均需**连续2个同向完整快照**（250ms×2≈0.5s）；5~7mA保持/未知，不凭带内值发边沿。
-**主机控电不产生虚假插拔事件**（v0.2.15，需求评审后的“当前已确认在位”四态）：`axk_power_plug.c/.h`状态OFF/INIT/ABSENT/PRESENT。主机成功写1.1~1.6/1.8：OFF位进OFF、静默清read8且丢弃旧待发事件（OFF/清0都不是拔出）；ON位进INIT、read8清0，连续2个同向稳定>7/<5快照静默建立PRESENT/ABSENT基线（方向切换先清零；带内保持未知），不产生notifications/event。初始化完成后PRESENT连续2拍<5→value0、ABSENT连续2拍>7→value1；read8同步为当前已确认在位level。自动boot-on同INIT；OFF/INIT期间变化不承诺事件。主控消费端必须不把自身控电的read8 level变化当device inserted/重握手；截至本机主控最新HEAD 49e5801（clean）仍见read8 diff→power_event→device inserted/重扫描路径，此项待主控真正修改并实板验证。
-<7 mA轻载/无源不保证；它是导通时电流推断，不是物理连接传感器。事件一帧82 B；每通道挂起覆盖最新带内值，总线每5ms一条。快照250ms/次、扫描约116ms；host控电旧pending已在mask变化时失效，防跨控电补发。
+**v0.2.16起不再用 `>7mA`/`<5mA` 绝对门限判边沿**，改用每路参考基线的带符号电流变化量ΔI（参考基线Q4定点、1/8 EMA只在无候选等待时缓跟，候选期间冻结，确认时跳到新电平）：
+- **ABSENT→PRESENT（value=1）**：`ΔI≥+3mA` 连续2个完整快照。
+- **PRESENT→ABSENT（value=0）**：`ΔI≤−3mA`、当前读数回落≤2mA空载带、连续2个完整快照。这样负载自身电流起伏（如呼吸灯6~17mA）不会因下探被当拔出；但插件自身休眠/关断到≤2mA与物理拔出无法区分。
+- **时延**：2拍=250ms×2≈0.5s；按节拍估算跨采样边界/扫描稀释最坏约0.6~0.8s，仍<1s，没有1s以上的确认窗。快照250ms/次、扫描约116ms；总线每5ms服务一条事件。实际端到端时延含主控UI/轮询，需实机测。
+- **初始化/控电静默**：ON后连续2拍一致（差<3mA）才提交平均基线；基线≥3mA→初始PRESENT(read8=1)，否则ABSENT(read8=0)，均不产生事件。ON时已带4mA低电流负载也静默认PRESENT。主机成功写1.1~1.6/1.8：OFF位进OFF、静默清read8/基线/候选并丢弃旧待发事件；ON位进INIT、read8清0静默建基线不报插入；同值重写不改；自动boot-on同INIT；OFF/INIT期间变化不承诺事件，OFF期间无法检测物理拔插。v0.2.15确立的“主机控电不产生虚假插拔事件”语义保留。
+- **确认/噪声**：需连续同向2拍；单次尖峰/交替毛刺清候选不报事件。阈值 `AXK_PLUG_DELTA_MA=3`、`AXK_PLUG_IDLE_MA=2`（mA）定义在`User/axk_power_plug.h`，是**待真实低电流插件+本板噪声标定的初值**；低于3mA变化与噪声不可区分，约2mA以下插件/微小变化不保证检出。插拔事件是电流变化推断的负载在位，不是物理连接传感器。事件一帧82 B；每通道挂起覆盖最新值；host控电旧pending在mask变化时失效。
+- **主控消费端**：必须不把自身控电的read8 level变化当device inserted/重握手；只有基线后的notifications/event作为插拔提示。2026-12-23只读复核：主控已提交`69daf0f`按此口径把通知作为插拔权威（read8只作level），本机HEAD`94b07c1`；该仓库有未提交本地改动且本次未做主控回归/端到端实机验证。
 
 ## 3. 错误约定（v1.3.0起业务错误区间）
 

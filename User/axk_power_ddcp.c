@@ -541,8 +541,9 @@ void axk_power_ddcp_get_stats(uint32_t *req, uint32_t *err, uint8_t *ready)
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @return void
  * @note 纯状态机见 axk_power_plug.c。命令ON初始化期间静默采纳基线，之后ABSENT/PRESENT
- *       稳定互转才回报（>7mA连续2次/ <5mA连续2次，5~7mA保持或未知）。OFF不判定、
- *       read8清0且不报拔出。状态/事件在临界区内更新，state任务写，service任务读取/清。
+ *       按相对基线的电流变化量稳定互转才回报（ΔI≥+3mA连续2拍插入；ΔI≤-3mA且回落到
+ *       ≤2mA空载带连续2拍拔出），不再用7mA/5mA绝对门限。OFF不判定、read8清0且不报
+ *       拔出。状态/事件在临界区内更新，state任务写，service任务读取/清。
  */
 void axk_power_ddcp_poll_plugs(const int32_t *ma, uint8_t commanded_mask)
 {
