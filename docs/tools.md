@@ -116,7 +116,7 @@ python3 tools/ddcp_client.py --port /dev/ttyUSB0 --timeout 1.0 --enable-ch
 
 所有只读电流项在快照未就绪/陈旧>750ms/该路ADC满轨时返回 `-32005`；索引越界（>29）返回 `-32002`。启动/重新校准后窗口未满时按已有样本计算（最小/最大也仅统计已有有效样本）。
 
-**DDCP v1.6.3+local-fixes（Power v0.2.16）**：`initialize.serverInfo.name="power"`、version="0.2.16"。`tools/list`每项增加kind/unit/min/max/desc，显示名：`power.ch1..ch6`(actuator,0..1)、`power.read`(sensor，混合量纲故unit/量程未知)、`power.mask`(control,0..63)。全字段响应自动分3页(496/496/345 B)，客户端要带`nextCursor`翻完；脚本已支持。旧v1.5主控不会翻页，只能注册第一页3条。 v1.6.1新增可选`working_current`（正常工作电流mA，0..65535）；Power全部8条能力声明**20mA**（`has_working_current=1, working_current=20`），该值来自用户提供的真实实测数据；协议只透传，测试工况/容差由测试记录决定。
+**DDCP v1.6.3+local-fixes（Power v0.1.0）**：`initialize.serverInfo.name="power"`、version="0.1.0"。`tools/list`每项增加kind/unit/min/max/desc，显示名：`power.ch1..ch6`(actuator,0..1)、`power.read`(sensor，混合量纲故unit/量程未知)、`power.mask`(control,0..63)。全字段响应自动分3页(496/496/345 B)，客户端要带`nextCursor`翻完；脚本已支持。旧v1.5主控不会翻页，只能注册第一页3条。 v1.6.1新增可选`working_current`（正常工作电流mA，0..65535）；Power全部8条能力声明**20mA**（`has_working_current=1, working_current=20`），该值来自用户提供的真实实测数据；协议只透传，测试工况/容差由测试记录决定。
 
 v0.2.9栈优化：DDCP上游分支`fix/plugin-tools-stack-scratch`提交`b7f95db`（今在`72a6081`分支）允许`AXK_DDCP_PLUGIN_PAGE_MAX=3U`限制一页试探的工具数组；Power CMake传入3，LTO处理帧1008→512B，上板bus高水位余量100→**224字/512字=43.8%**，heap仍368B，线格式仍496/496/345三页。
 
@@ -138,7 +138,7 @@ tools/host_tests/run.sh
 tools/ddcp_selftest/run.sh
 ```
 
-主机gcc编译 `tools/ddcp_selftest/selftest.c` + `third_party/ddcp` 插件源码（无板卡），检查 `initialize.serverInfo.name="power"`/version0.2.16、分页`tools/list`收齐8条真实显示名与元数据、握手前不ready、未知工具-32601、范围错-32002、静默规则、坏JSON等。当前：**ALL PASS**（requests=11, errors=3, initialized=1, fails=0）。它只验证应答形状，不代表板卡实测；修改能力/版本号后要同步本文件期望。
+主机gcc编译 `tools/ddcp_selftest/selftest.c` + `third_party/ddcp` 插件源码（无板卡），检查 `initialize.serverInfo.name="power"`/version0.1.0、分页`tools/list`收齐8条真实显示名与元数据、握手前不ready、未知工具-32601、范围错-32002、静默规则、坏JSON等。当前：**ALL PASS**（requests=11, errors=3, initialized=1, fails=0）。它只验证应答形状，不代表板卡实测；修改能力/版本号后要同步本文件期望。
 
 ### 4.3 自检/算法结果解读
 
@@ -185,7 +185,7 @@ tools/sync-docs.sh --check
 - `ddcp_client.py` 默认会把1.8 mask写成0而关断六路（见§3警告）。
 - `s_axk_cur_cal[]` 为2026-12-15测试板恒流14/40/200/1500mA四点台架标定，只有 `AXK_POWER_BENCH_CALIBRATION=ON` 才编译进去；默认发布为恒等未标定，有效校准范围约14~1500mA，换板/跨温区需重新标定。v0.2.5 台架固件同时开启 BOOT_ON_MASK=63 与本板校准。呼吸灯动态精度尚未在同一设置下与标准表最终确认。
 - v0.2.5扫描窗口116ms内若通道命令态变化，整帧返回 BUSY并丢弃重测，避免混态快照/误报事件；低端采用0→0、到14mA节点连续的线性段，去除2mA阶跃。
-- `tools/ddcp_selftest/README.md` 已同步到当前v0.2.16期望。v0.2.15起selftest与固件共用 `User/axk_power_ddcp_caps.h` X-macro元数据清单，且以`AXK_DDCP_PLUGIN_PAGE_MAX=3U`镜像真实构建；不再手抄8条cap。
+- `tools/ddcp_selftest/README.md` 已同步到当前v0.1.0期望。v0.2.15起selftest与固件共用 `User/axk_power_ddcp_caps.h` X-macro元数据清单，且以`AXK_DDCP_PLUGIN_PAGE_MAX=3U`镜像真实构建；不再手抄8条cap。
 
 - v0.2.15：采用纯状态机`User/axk_power_plug.c/.h`四态（OFF/INIT/ABSENT/PRESENT）。host tools/call成功控电：OFF位只清read8不算拔出；ON位进INIT静默建基线不报插入（连续2个完整快照稳定>7mA或<5mA，5~7mA未知）；boot-on同规则。基线完成后真实稳定拔/插才各报value=0/1并同步read8；read8为当前已确认在位level。OFF/INIT期间物理变化不承诺事件；主控消费端必须不把自身控电的read8正常变化当device inserted/重握手。v0.2.15文档时主控旧HEAD仍保留read8 diff→inserted路径；2026-12-23只读复核主控已提交`69daf0f`把notifications/event作为插拔权威、read8只作level（本机HEAD`94b07c1`，有本地未提交改动；本次未做主控回归/实机验证）。
-- v0.2.16：插拔判定改“相对基线的电流变化量+连续2拍确认”，不再用7/5mA绝对门限。ABSENT：ΔI≥+3mA连续2拍→PRESENT/value1；PRESENT：ΔI≤−3mA且当前≤2mA空载带连续2拍→ABSENT/value0；2拍=250ms×2≈0.5s（按节拍估算最坏约0.6~0.8s，仍<1s，待实测）。ON初始化仅按基线≥3mA静默分档（低电流预装负载可读8=1），OFF/INIT/控电静默规则不变。基线Q4定点、1/8 EMA无候选时缓跟/等待时冻结/确认时跳新电平；单次尖峰与类呼吸灯自身起伏不误报。阈值`AXK_PLUG_DELTA_MA=3`/空载带`AXK_PLUG_IDLE_MA=2`是可标定初值：低于3mA变化与噪声不可区分，约2mA以下插件不保证，须用真实低电流插件+本板噪声标定；纯电流推断不区分拔掉与插件自身休眠到空载带。宿主插拔测试80 checks全过；默认固件bin30788B/RAM余312B。
+- v0.1.0：插拔判定改“相对基线的电流变化量+连续2拍确认”，不再用7/5mA绝对门限。ABSENT：ΔI≥+3mA连续2拍→PRESENT/value1；PRESENT：ΔI≤−3mA且当前≤2mA空载带连续2拍→ABSENT/value0；2拍=250ms×2≈0.5s（按节拍估算最坏约0.6~0.8s，仍<1s，待实测）。ON初始化仅按基线≥3mA静默分档（低电流预装负载可读8=1），OFF/INIT/控电静默规则不变。基线Q4定点、1/8 EMA无候选时缓跟/等待时冻结/确认时跳新电平；单次尖峰与类呼吸灯自身起伏不误报。阈值`AXK_PLUG_DELTA_MA=3`/空载带`AXK_PLUG_IDLE_MA=2`是可标定初值：低于3mA变化与噪声不可区分，约2mA以下插件不保证，须用真实低电流插件+本板噪声标定；纯电流推断不区分拔掉与插件自身休眠到空载带。宿主插拔测试80 checks全过；默认固件bin30792B/RAM余312B。

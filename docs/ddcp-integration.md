@@ -1,6 +1,6 @@
 # DDCP 联调约定（Power 板 ↔ BL618DG 主控）
 
-> 2026-12-23｜固件 `0.2.16`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
+> 2026-12-23｜固件 `0.1.0`｜协议子模块 `third_party/ddcp` **v1.6.3+local-fixes**（分支`fix/plugin-tools-stack-scratch`，`72a6081`；基于v1.6.3，含b7f95db分页scratch栈优化与72a6081 manifest编译开关）
 > 角色：**Power 板 = MCP server（插件端）**；BL618DG = MCP client（设备端）。
 
 ## 1. 物理层与会话
@@ -14,11 +14,11 @@
 | 总线约束 | **总线上只许 JSON**。正式构建默认关闭台架 ASCII console；非`{`行静默丢弃 |
 | 应答时限 | 100 ms 预算；主控超时同 id 同参数重发一次；ch/mask/read 均幂等或只读 |
 
-时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.2.16"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
+时序：`initialize(id=1)` → result（**serverInfo.name="power", version="0.1.0"**）→ `notifications/initialized`（无 id，不回复）→ `tools/list(id=2, params:{})` → 第一页3条+`nextCursor` → 原样回传游标直到无nextCursor（共3页496/496/345 B，收齐8条）→ `tools/call(id=3, name="1.1", arguments:{value:1})` → `ping(id=4)`。主机永远带 `arguments.value`（int16），缺参/类型错回 `-32602` 且不执行。
 
-### 1.1 v1.6.x工具元数据（Power v0.2.16）
+### 1.1 v1.6.x工具元数据（Power v0.1.0）
 
-`initialize.result.serverInfo.name` = **power**、version = **0.2.16**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
+`initialize.result.serverInfo.name` = **power**、version = **0.1.0**（≤24 B）。**wire工具名仍是协议键 `1.1`..`1.8`**，不能改成显示名；v1.6在`tools/list`中增加可选元数据，解析后 `description` 成为设备别名(name)供显示：
 
 ```json
 {"name":"1.7","description":"power.read","kind":"sensor","desc":"读遥测索引0-29：电流mA/电压mV/位图"}
@@ -84,7 +84,7 @@ v1.6.1新增可选 `working_current`：Power全部8条能力统一声明 **20 mA
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":1}}  // N=CH1..6 负载在位
 {"jsonrpc":"2.0","method":"notifications/event","params":{"name":"1.N","value":0}}  // 负载不在位
 ```
-**v0.2.16起不再用 `>7mA`/`<5mA` 绝对门限判边沿**，改用每路参考基线的带符号电流变化量ΔI（参考基线Q4定点、1/8 EMA只在无候选等待时缓跟，候选期间冻结，确认时跳到新电平）：
+**v0.1.0起不再用 `>7mA`/`<5mA` 绝对门限判边沿**，改用每路参考基线的带符号电流变化量ΔI（参考基线Q4定点、1/8 EMA只在无候选等待时缓跟，候选期间冻结，确认时跳到新电平）：
 - **ABSENT→PRESENT（value=1）**：`ΔI≥+3mA` 连续2个完整快照。
 - **PRESENT→ABSENT（value=0）**：`ΔI≤−3mA`、当前读数回落≤2mA空载带、连续2个完整快照。这样负载自身电流起伏（如呼吸灯6~17mA）不会因下探被当拔出；但插件自身休眠/关断到≤2mA与物理拔出无法区分。
 - **时延**：2拍=250ms×2≈0.5s；按节拍估算跨采样边界/扫描稀释最坏约0.6~0.8s，仍<1s，没有1s以上的确认窗。快照250ms/次、扫描约116ms；总线每5ms服务一条事件。实际端到端时延含主控UI/轮询，需实机测。

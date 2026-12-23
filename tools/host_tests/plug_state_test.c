@@ -1,7 +1,7 @@
 /**
  * @file    plug_state_test.c
  * @brief   Power六路插拔纯状态机宿主断言（不依赖板子/RTOS）
- * @note    v0.2.16：电流变化量 + 2拍确认 + 空载底噪带回拔。
+ * @note    v0.1.0：电流变化量 + 2拍确认 + 空载底噪带回拔。
  */
 #include <stdio.h>
 #include <string.h>

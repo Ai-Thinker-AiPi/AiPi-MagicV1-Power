@@ -69,7 +69,7 @@ int32_t axk_power_ddcp_send_event(uint8_t cap_id, int16_t value);
  * @param[in] *ma 六路电流 mA 数组，不可为空
  * @param[in] commanded_mask 该快照锁存的命令掩码bit0~5（当前实时值不同则整帧丢弃）
  * @return void
- * @note v0.2.16起按电流变化量判定，门限/确认拍数见 axk_power_plug.h：相对参考基线
+ * @note v0.1.0起按电流变化量判定，门限/确认拍数见 axk_power_plug.h：相对参考基线
  *       ΔI≥+3mA 连续2拍→插入(value1)；ΔI≤-3mA、当前≤2mA空载带且连续2拍→拔出(value0)。
  *       read8是“当前已确认在位”的状态，不是事件历史锁存。命令ON后的初始化基线静默
  *       建立（不产生事件），初始化后的稳定真实变化才回报；OFF时read8清0但不报拔出，

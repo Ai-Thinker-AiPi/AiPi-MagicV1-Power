@@ -35,7 +35,7 @@ over DDCP, and provides a host-testable measurement core. Hardware pinout and ne
 - **Current measurement (`User/axk_power_math.c`):** 12-bit ADC1, nominal VDDA 3300 mV, ADCCLK
   7.5 MHz, sample time **239.5 cycles**. The WCH-recommended sequence is used: internal-buffer
   calibration off, `Get_CalibrationValue` offset compensation, then internal buffer on. The first
-  sample after a channel change is discarded. In v0.2.16 a normal read uses the scheme introduced in v0.2.5: **64 rounds × 6 channels
+  sample after a channel change is discarded. In v0.1.0 a normal read uses the scheme introduced in v0.2.5: **64 rounds × 6 channels
   interleaved, 512 valid samples per channel over about 116 ms** (one discarded sample plus eight
   valid samples per visit), followed by ordinary arithmetic averaging and Q16 conversion. It also
   provides a **12-snapshot / 3 s moving average** (DDCP read indices 12–17) and the **maximum (18–23)
@@ -118,11 +118,11 @@ cmake -B build-booton -G "Unix Makefiles" -DAXK_POWER_BOOT_ON_MASK=63 -DAXK_POWE
 A release build has `AXK_POWER_BENCH_CALIBRATION=OFF`: the per-board coefficients are **not**
 compiled in. Only a build for that specific board should enable them.
 
-Default size (v0.2.16 with LTO, built 2026-12-23): `.bin 30788 B / 32768 B = 94.0%`; RAM
+Default size (v0.1.0 with LTO, built 2026-12-23): `.bin 30792 B / 32768 B = 94.0%`; RAM
 `.data 156 + .bss 9772 (GNU size includes .stack) = 9928 B / 10240 B = 97.0%` (312 B free).
 With `readelf`, `.bss` 8236 + `.stack` 1536 + `.data` 156 = 9928 B. Console-only leaves 164 B,
 32 B-trace-only leaves 152 B, both together still link with only 4 B free; these debug builds are
-for short diagnostic sessions only. In v0.2.16 plug insert/remove edges are inferred from current
+for short diagnostic sessions only. In v0.1.0 plug insert/remove edges are inferred from current
 delta against a tracked per-channel baseline (>=+3 mA for 2 snapshots, or <=-3 mA plus return to
 the <=2 mA idle band), replacing the old 7/5 mA absolute thresholds; see `docs/firmware.md` §1.3. DDCP v1.6.3+local-fixes adds tool metadata, pagination and `working_current` (v1.6.3 manifest/get is compiled out on Power because its code+static manifest exceed the 32 KB flash budget; generic host display remains): `serverInfo.name="power"`, display names `power.ch1`…`power.ch6`, `power.read`, `power.mask`; every Power capability declares `working_current=20` mA from measured operating-current test data. Rich metadata spans 3 `tools/list` pages (496/496/345 B). Old v1.5 clients do not follow `nextCursor` and see only the first 3 tools. DDCP plugin page scratch is capped at 3 tools on Power, reducing the LTO handler frame from 1008 B to 512 B; measured `[STK]` bus headroom recovered from 100 to 224 words (43.8%). See **[docs/build.md](docs/build.md)** for details.
 
